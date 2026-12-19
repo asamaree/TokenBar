@@ -4,7 +4,7 @@ See how much Codex allowance you have left and when it resets, right in the macO
 
 [Download the latest release](https://github.com/asamaree/TokenBar/releases/latest) · [Report a bug or suggest a feature](https://github.com/asamaree/TokenBar/issues) · [Build from source](#build-from-source)
 
-**Version 1.5 preview** · The screenshots below show the development build with sample data. The [1.4.1 installer](https://github.com/asamaree/TokenBar/releases/tag/v1.4.1) includes the weekly-only chart fix. Build from source to try the new monitoring, settings and feedback tools before release.
+**[TokenBar 1.5](https://github.com/asamaree/TokenBar/releases/tag/v1.5)** adds usage forecasts, separate account histories and searchable Settings that save changes automatically. The screenshots below use sample data.
 
 ## At a glance
 
@@ -37,7 +37,7 @@ Select **Usage Analytics** to compare periods, inspect a day or hour by hovering
 
 ## Make it yours
 
-Choose a system, light or dark theme. Preview the menu bar with your current balance, switch icons and set compact mode for a crowded menu bar. When two limits are available, scroll over the gauge to change modes. Smart mode prioritizes the earliest predicted shortage.
+Search Settings for an option or use the back and forward buttons to revisit a page. Changes save automatically. In **Appearance**, choose System, Light or Dark, preview the menu bar with your current balance, switch icons and set compact mode for a crowded menu bar. When two limits are available, scroll over the gauge to change modes. Smart mode prioritizes the earliest predicted shortage.
 
 ![Dark appearance settings with a menu bar preview, compact mode and four icon choices](docs/settings.png)
 
@@ -75,6 +75,7 @@ The build verifies a pinned Sparkle 2.11.0 archive and includes its license. Tes
 
 ```sh
 .build/Checks.app/Contents/MacOS/TokenBar --test-watch
+.build/Checks.app/Contents/MacOS/TokenBar --test-settings
 .build/Checks.app/Contents/MacOS/TokenBar --screenshots
 ```
 

@@ -60,9 +60,13 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         guard let sample else { return true }
         return snapshot.error != nil || Date().timeIntervalSince(sample.time) > 900 || windows.allSatisfy { $0.percent == nil }
     }
-    func applyAppearance() {
-        let style = defaults.integer(forKey:"appearance")
-        NSApp.appearance = style == 0 ? nil : NSAppearance(named:style == 1 ? .aqua : .darkAqua)
+    func applyAppearance(_ preview:Int? = nil) {
+        // Keep all hosts, native controls and backgrounds on the same appearance.
+        switch preview ?? defaults.integer(forKey:"appearance") {
+        case 1: NSApp.appearance = NSAppearance(named:.aqua)
+        case 2: NSApp.appearance = NSAppearance(named:.darkAqua)
+        default: NSApp.appearance = nil
+        }
     }
     var sample: Sample? { readings.sample }
     var points: [Point] { readings.points }
@@ -264,23 +268,57 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     let menu = NSMenu()
     @Published var busy = false
-    var mode = UserDefaults.standard.integer(forKey:"display")
+    @Published var mode = UserDefaults.standard.integer(forKey:"display")
+    @Published var alertsEnabled = defaults.bool(forKey:"alerts")
+    @Published var requestingAlerts = false
     let login = SMAppService.mainApp
     lazy var settings:NSWindow = {
-        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:710,height:546),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:740,height:625),
+                         styleMask:[.titled,.closable,.resizable,.miniaturizable,.fullSizeContentView],
+                         backing:.buffered,defer:false)
         w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.toolbarStyle = .unified
+        w.titlebarSeparatorStyle = .none
         w.center()
         return w
     }()
     func setup(_ welcome:Bool, page:Int = 1) {
         if panel.isVisible { closePanel() }
-        let prefs = Preferences()
-        prefs.welcome = welcome
-        prefs.page = welcome ? 0 : page
-        settings.title = welcome ? "Welcome to TokenBar" : "TokenBar Settings"
-        settings.contentView = NSHostingView(rootView:Setup(model:prefs,monitor:self))
+        if !welcome, settings.isVisible, let controller = settings.contentViewController as? SettingsController {
+            if page != 1 { controller.model.navigate(page) }
+        } else {
+            let prefs = Preferences()
+            prefs.welcome = welcome
+            prefs.page = welcome ? 0 : page
+            presentSettings(prefs)
+        }
         NSApp.activate(ignoringOtherApps:true)
         settings.makeKeyAndOrderFront(nil)
+    }
+    func presentSettings(_ prefs:Preferences) {
+        let frame = settings.frame
+        settings.toolbar = nil
+        settings.appearance = nil
+        settings.title = "Welcome to TokenBar"
+        settings.subtitle = ""
+        prefs.monitor = self
+        applyAppearance(prefs.appearance)
+        if prefs.welcome {
+            let host = NSHostingController(rootView:Setup(model:prefs,monitor:self))
+            host.sizingOptions = []
+            settings.contentViewController = host
+        } else {
+            let controller = SettingsController(model:prefs,monitor:self)
+            settings.contentViewController = controller
+            controller.attach(to:settings)
+        }
+        settings.minSize = NSSize(width:706,height:520)
+        settings.setFrame(frame,display:true)
+        if let controller = settings.contentViewController as? SettingsController {
+            settings.layoutIfNeeded()
+            controller.splitView.setPosition(232,ofDividerAt:0)
+        }
     }
     @objc func showSettings() { setup(false) }
     @objc func showDiagnostics() { setup(false,page:5) }
@@ -479,6 +517,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
 #if DEVELOPMENT
 if CommandLine.arguments.contains("--test-watch") { try! testWatch(); exit(0) }
 if CommandLine.arguments.contains("--test-index") { try! testIndex(); exit(0) }
+if CommandLine.arguments.contains("--test-settings") { try! testSettings(); exit(0) }
 if CommandLine.arguments.contains("--screenshots") { try! screenshots(); exit(0) }
 #endif
 if CommandLine.arguments.contains("--test-smart") {

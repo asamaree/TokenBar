@@ -141,13 +141,121 @@ func screenshots() throws {
     }
     try capture(Dashboard(monitor:monitor),"docs/panel")
     try capture(Insights(monitor:monitor,store:monitor.usage),"docs/analytics")
-    for page in [1,2,3,4,5,6] {
-        let model = Preferences()
-        model.page = page
-        if page == 3 { model.appearance = 2 }
-        try capture(Setup(model:model,monitor:monitor),page == 3 ? "docs/settings" : ".build/page\(page)",page == 3)
+    prefs.page = 3
+    prefs.appearance = 2
+    monitor.presentSettings(prefs)
+    try renderSettings(monitor.settings,to:"docs/settings")
+}
+
+private func renderSettings(_ window:NSWindow,to path:String) throws {
+    window.layoutIfNeeded()
+    RunLoop.current.run(until:Date().addingTimeInterval(0.35))
+    let view = window.contentView!.superview!
+    view.layoutSubtreeIfNeeded()
+    let bitmap = view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+    view.cacheDisplay(in:view.bounds,to:bitmap)
+    try bitmap.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:path+".png"))
+}
+
+func testSettings() throws {
+    let domain = "local.ali.TokenBar.Checks"
+    precondition(Bundle.main.bundleIdentifier == domain)
+    let original = defaults.persistentDomain(forName:domain) ?? [:]
+    defer { defaults.setPersistentDomain(original,forName:domain) }
+    defaults.removePersistentDomain(forName:domain)
+    defaults.register(defaults:["fromHour":22,"toHour":8,"appearance":0])
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    defaults.register(defaults:["firstDay":2,"levels":[20,10,5],"compact":1,"scroll":true,"style":0,"display":0])
+    let monitor = Monitor()
+    let now = Date()
+    let weekly = Window(used_percent:19,resets_at:now.timeIntervalSince1970+245000,window_minutes:10080)
+    var demo = Profile()
+    demo.title = "Account 1 · Pro Lite"
+    demo.history.append(Sample(time:now,limits:Limits(limit_id:"codex",primary:weekly,secondary:nil,plan_type:"prolite")))
+    monitor.snapshot = IndexSnapshot(profiles:["sample":demo],active:"sample",files:8,persistent:true,checked:now)
+    let prefs = Preferences()
+    prefs.page = 1
+    let window = monitor.settings
+    monitor.presentSettings(prefs)
+    // Order the window for every open so AppKit sends a fresh close notification.
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderBack(nil)
+    let split = window.contentViewController as! SettingsController
+    func scheme(_ appearance:NSAppearance) -> NSAppearance.Name {
+        appearance.bestMatch(from:[.aqua,.darkAqua])!
     }
-    prefs.page = 0
-    prefs.welcome = true
-    try capture(Setup(model:prefs,monitor:monitor),".build/welcome")
+    let system = scheme(app.effectiveAppearance)
+    precondition(SettingsPage.matching("dark").map(\.id) == [3])
+    precondition(SettingsPage.matching("no such setting").isEmpty)
+    prefs.navigate(3)
+    split.goBack()
+    precondition(prefs.page == 1 && window.title == "General")
+    split.goForward()
+    precondition(prefs.page == 3 && window.title == "Appearance")
+    for (index,theme) in [2,0,1,2,1,0].enumerated() {
+        prefs.appearance = theme
+        try renderSettings(window,to:".build/theme\(index)")
+        let expected = theme == 0 ? system : (theme == 2 ? .darkAqua : .aqua)
+        print("Theme",theme,"expected",expected,"app",scheme(app.effectiveAppearance),"window",scheme(window.effectiveAppearance))
+        precondition(defaults.integer(forKey:"appearance") == theme)
+        precondition(scheme(app.effectiveAppearance) == expected)
+        precondition(scheme(window.effectiveAppearance) == expected)
+        for controller in split.children { precondition(scheme(controller.view.effectiveAppearance) == expected) }
+    }
+    print("Sidebar and detail",split.children.map { $0.view.frame },window.contentLayoutRect)
+    for page in [1,2,4,5,6] {
+        prefs.navigate(page)
+        try renderSettings(window,to:".build/settings\(page)")
+    }
+    prefs.style = 3
+    prefs.compact = 2
+    prefs.scroll = false
+    prefs.firstDay = 4
+    prefs.variant = 1
+    monitor.setMode(3)
+    prefs.levels = "18, 7"
+    prefs.levels = "18, 7,"
+    precondition(defaults.array(forKey:"levels") as? [Int] == [18,7])
+    prefs.levels = "18, 7, 3"
+    prefs.quiet = true
+    prefs.from = 8
+    precondition(defaults.integer(forKey:"fromHour") == 22)
+    prefs.from = 20
+    prefs.to = 9
+    prefs.cooldown = 30
+    prefs.resets = true
+    prefs.predict = true
+    prefs.spikes = true
+    prefs.sounds = true
+    prefs.appearance = 2
+    precondition(!monitor.requestingAlerts && !monitor.alertsEnabled)
+    precondition(defaults.object(forKey:"setupComplete") == nil)
+    precondition(defaults.integer(forKey:"display") == 3)
+    precondition(window.isVisible)
+    window.close()
+    precondition(scheme(app.effectiveAppearance) == .darkAqua)
+    let saved = Preferences()
+    precondition(saved.style == 3 && saved.compact == 2 && !saved.scroll)
+    precondition(saved.variant == 1 && saved.firstDay == 4 && saved.appearance == 2)
+    precondition(saved.quiet && saved.from == 20 && saved.to == 9)
+    precondition(saved.parsed == [18,7,3] && saved.cooldown == 30)
+    precondition(saved.resets && saved.predict && saved.spikes && saved.sounds)
+    saved.page = 3
+    monitor.presentSettings(saved)
+    window.orderBack(nil)
+    precondition(scheme(app.effectiveAppearance) == .darkAqua)
+    saved.appearance = 0
+    try renderSettings(window,to:".build/reopened")
+    precondition(scheme(window.effectiveAppearance) == system)
+    window.close()
+    precondition(scheme(app.effectiveAppearance) == system && Preferences().appearance == 0)
+    print("Automatic persistence, validation and permission isolation passed")
+    saved.welcome = true
+    saved.page = 0
+    monitor.presentSettings(saved)
+    try renderSettings(window,to:".build/welcome")
+    window.close()
+    print("Settings appearance, navigation, dismissal and reopening passed")
 }

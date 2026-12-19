@@ -48,8 +48,8 @@ struct ReleaseView:View {
                 VStack(alignment:.leading,spacing:14) {
                     Label("View separate account and session histories in Analytics.",systemImage:"person.2")
                     Label("Check your safe hourly pace and forecast confidence.",systemImage:"gauge.with.dots.needle.67percent")
-                    Label("Preview the menu bar, choose a theme and send feedback in Settings.",systemImage:"paintbrush")
-                    Label("Monitor file changes and check the local cache in Diagnostics.",systemImage:"stethoscope")
+                    Label("Search Settings and preview the menu bar. Changes save automatically.",systemImage:"paintbrush")
+                    Label("Check Diagnostics or report a bug from Feedback.",systemImage:"stethoscope")
                 }.fixedSize(horizontal:false,vertical:true)
                 Button("Done") { distribution.news?.close() }.keyboardShortcut(.defaultAction)
             } else {

@@ -149,7 +149,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
         }
         defaults.set(profile,forKey:"alertProfile")
     }
-    func update(_ points:[Point], history:[Point]) {
+    func update(_ points:[Point], history:[Point], remindersOnly:Bool = false) {
         guard defaults.bool(forKey:"alerts") else { return }
         for minutes in [300,10080] where !points.contains(where: { $0.minutes == minutes }) {
             let key = "alert-\(minutes)"
@@ -181,7 +181,7 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                     if error == nil { defaults.set(true,forKey:key+"-scheduled") }
                 }
             }
-            guard !quiet(now),now-p.time < 900 else { continue }
+            guard !remindersOnly,!quiet(now),now-p.time < 900 else { continue }
             let previous = defaults.integer(forKey:key+"-min")
             let content = UNMutableNotificationContent()
             let last = defaults.double(forKey:key+"-last")
