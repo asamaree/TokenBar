@@ -22,7 +22,6 @@ struct LimitHistory {
     private(set) var sample: Sample?
     private(set) var points = [Point]()
     private var plan: String?
-    private var lastSwitch: Date?
 
     private func matches(_ limits: Limits) -> Bool {
         guard let sample else { return true }
@@ -37,7 +36,6 @@ struct LimitHistory {
         if changed {
             points.removeAll()
             plan = nil
-            lastSwitch = value.time
         } else if sample?.time == value.time { return false }
         plan = value.limits.plan_type ?? plan
         sample = value
@@ -49,46 +47,7 @@ struct LimitHistory {
         return changed
     }
 
-    // The background scan can finish after the first live refresh.
-    mutating func mergeHistory(_ past: LimitHistory) {
-        guard let last = past.sample else { return }
-        guard let sample, sample.time > last.time else { self = past; return }
-        if let lastSwitch, lastSwitch > last.time { return }
-        guard past.matches(sample.limits), plan == nil || past.plan == nil || plan == past.plan else { return }
-        points = past.points + points.filter { $0.time > last.time.timeIntervalSince1970 }
-        plan = plan ?? past.plan
-        lastSwitch = past.lastSwitch
-    }
-}
 
-// Read only rate limit records. No chat text or credentials are stored.
-func history() -> LimitHistory {
-    let root = (ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")).appendingPathComponent("sessions")
-    let cutoff = Date().addingTimeInterval(-30*86400)
-    guard let files = FileManager.default.enumerator(at:root,includingPropertiesForKeys:[.contentModificationDateKey]) else { return LimitHistory() }
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
-    var samples = [Sample]()
-    var line:UnsafeMutablePointer<CChar>?
-    var capacity = 0
-    defer { free(line) }
-    for case let file as URL in files where file.pathExtension == "jsonl" {
-        guard let modified = try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,modified >= cutoff, let f = fopen(file.path,"r") else { continue }
-        defer { fclose(f) }
-        while true {
-            let count = getline(&line,&capacity,f)
-            if count < 0 { break }
-            guard count < 65536, let line, strstr(line,"\"rate_limits\"") != nil,
-                let event = try? JSONDecoder().decode(Event.self,from:Data(bytes:line,count:count)),
-                let limits = event.payload.rate_limits,(limits.limit_id ?? "codex") == "codex",
-                let date = iso.date(from:event.timestamp) ?? ISO8601DateFormatter().date(from:event.timestamp),date >= cutoff else { continue }
-            samples.append(Sample(time:date,limits:limits))
-        }
-    }
-    samples.sort { $0.time < $1.time }
-    var result = LimitHistory()
-    for sample in samples { result.append(sample) }
-    return result
 }
 
 func forecast(_ readings:[Point], now:Double) -> String {
@@ -97,22 +56,34 @@ func forecast(_ readings:[Point], now:Double) -> String {
 struct Prediction {
     let message:String
     var exhaustion:Double? = nil
+    var confidence:String? = nil
+}
+func safeRate(left:Int, untilReset:Double) -> String {
+    guard untilReset > 0 else { return "—" }
+    let rate = Double(left) / max(1,untilReset/3600)
+    if rate > 0 && rate < 0.1 { return "<0.1%/h" }
+    return String(format:"%.1f%%/h",floor(rate*10)/10)
 }
 func prediction(_ readings:[Point], now:Double) -> Prediction {
     guard let p = readings.last, p.reset > now else { return Prediction(message:"Waiting for a new cycle") }
     if p.left == 0 { return Prediction(message:"Limit reached") }
     let weekly = p.minutes >= 1440
-    if now-p.time > (weekly ? 10800 : 900) { return Prediction(message:"Waiting for fresh usage") }
+    if now-p.time > 900 { return Prediction(message:"Waiting for fresh usage") }
     let span:Double = weekly ? 86400 : 3600
     let recent = readings.reversed().prefix { $0.minutes == p.minutes && abs($0.reset-p.reset) < 120 && p.time-$0.time <= span }
     guard recent.count >= 3,let start = recent.last,p.time-start.time >= (weekly ? 7200 : 600) else { return Prediction(message:"Learning your pace…") }
     let drop = start.left-p.left
     guard drop >= 2 else { return Prediction(message:"Too little change to predict") }
     let end = p.time + Double(p.left)*(p.time-start.time)/Double(drop)
-    if end >= p.reset { return Prediction(message:"On track to last until reset") }
     if end <= now { return Prediction(message:"Waiting for fresh usage") }
+    // Coverage and consistency of the observed rate, not a probability.
+    let duration = p.time-start.time
+    let deviation = recent.map { abs(Double(start.left-$0.left) - Double(drop)*($0.time-start.time)/duration) }.max() ?? 0
+    let confidence = recent.count >= 12 && duration >= span*0.65 && deviation <= Double(drop)*0.20 ? "High" :
+        recent.count >= 6 && duration >= span*0.3 && deviation <= Double(drop)*0.4 ? "Medium" : "Low"
+    if end >= p.reset { return Prediction(message:"On track to last until reset",confidence:confidence) }
     let date = Date(timeIntervalSince1970:end)
-    return Prediction(message:"May run out around " + (Calendar.current.isDateInToday(date) ? date.formatted(date:.omitted,time:.shortened) : date.formatted(.dateTime.weekday().hour().minute())),exhaustion:end)
+    return Prediction(message:"May run out around " + (Calendar.current.isDateInToday(date) ? date.formatted(date:.omitted,time:.shortened) : date.formatted(.dateTime.weekday().hour().minute())),exhaustion:end,confidence:confidence)
 }
 
 func crossing(previous:Int, current:Int, levels:[Int]) -> Int? {
@@ -169,6 +140,15 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
             }
         }
     }
+    func selectProfile(_ profile:String) {
+        guard profile != defaults.string(forKey:"alertProfile") else { return }
+        for minutes in [300,10080] {
+            let key = "alert-\(minutes)"
+            center.removePendingNotificationRequests(withIdentifiers:[key+"-reset"])
+            for suffix in ["","-min","-last","-risk","-scheduled"] { defaults.removeObject(forKey:key+suffix) }
+        }
+        defaults.set(profile,forKey:"alertProfile")
+    }
     func update(_ points:[Point], history:[Point]) {
         guard defaults.bool(forKey:"alerts") else { return }
         for minutes in [300,10080] where !points.contains(where: { $0.minutes == minutes }) {
@@ -217,10 +197,10 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
                 content.title = name+" allowance may run out early"
                 content.body = "At this pace you may reach zero around " + Date(timeIntervalSince1970:end).formatted(date:.abbreviated,time:.shortened) + ", before your reset."
                 defaults.set(true,forKey:key+"-risk")
-            } else if defaults.bool(forKey:"spikes"),p.minutes == 300,p.left > 0,
+            } else if defaults.bool(forKey:"spikes"),p.left > 0,
                       let drop = spike(trend), now-last >= max(3600,cooldown) {
                 content.title = "Faster than usual"
-                content.body = "You used \(drop) percentage points of your 5-hour limit in the past hour, at least twice your usual active hour."
+                content.body = "You used \(drop) percentage points of your \(name.lowercased()) limit in the past hour, at least twice your usual active hour."
             } else { continue }
             if defaults.bool(forKey:"sounds") { content.sound = .default }
             defaults.set(now,forKey:key+"-last")

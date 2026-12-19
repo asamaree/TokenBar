@@ -24,8 +24,8 @@ cat > "$dir/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>TokenBar.icns</string>
 <key>CFBundleName</key><string>TokenBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>12</string>
-<key>CFBundleShortVersionString</key><string>1.4.1</string>
+<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>1.5</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>TokenBar</string><key>CFBundleURLSchemes</key><array><string>tokenbar</string></array></dict></array>
 <key>SUFeedURL</key><string>https://github.com/asamaree/TokenBar/releases/latest/download/appcast.xml</string>
 <key>SUPublicEDKey</key><string>5Viwc0fUTDPeCGzkX6SHRffDSLN8uPQG9MEwg0HcxO4=</string>
@@ -40,7 +40,7 @@ ditto .build/sparkle/Sparkle.framework "$dir/Frameworks/Sparkle.framework"
 cp .build/sparkle/LICENSE "$dir/Resources/Sparkle-License.txt"
 swiftc -module-cache-path .build/cache Icon.swift MakeIcon.swift -o .build/make-icon
 .build/make-icon
-swiftc -target arm64-apple-macosx26.0 -module-cache-path .build/cache -F .build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks Icon.swift Smart.swift Panel.swift Setup.swift Insights.swift Integration.swift Distribution.swift TokenBar.swift -o "$dir/MacOS/TokenBar"
+swiftc -target arm64-apple-macosx26.0 -module-cache-path .build/cache -F .build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks Icon.swift Smart.swift Panel.swift Setup.swift Insights.swift Integration.swift Distribution.swift SessionIndex.swift TokenBar.swift -o "$dir/MacOS/TokenBar"
 if [[ -n "${IDENTITY:-}" ]]; then
     framework="$dir/Frameworks/Sparkle.framework"
     for component in Versions/B/XPCServices/*.xpc Versions/B/Autoupdate Versions/B/Updater.app; do

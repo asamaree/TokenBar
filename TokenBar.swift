@@ -3,7 +3,7 @@ import UserNotifications
 import ServiceManagement
 import Cocoa
 
-struct Window: Decodable {
+struct Window: Codable {
     let used_percent: Double
     let resets_at: Double
     let window_minutes: Int
@@ -27,7 +27,7 @@ struct Window: Decodable {
         }
     }
 }
-struct Limits: Decodable {
+struct Limits: Codable {
     let limit_id: String?
     let primary: Window
     let secondary: Window?
@@ -41,59 +41,29 @@ struct Limits: Decodable {
         windows.first { $0.window_minutes == preferred } ?? primary
     }
 }
-struct Event: Decodable {
-    struct Payload: Decodable { let rate_limits: Limits? }
-    let timestamp: String
-    let payload: Payload
-}
 struct Sample {
     let time: Date
     let limits: Limits
 }
-func latest() -> Sample? {
-    let env = ProcessInfo.processInfo.environment
-    let root = (env["CODEX_HOME"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")).appendingPathComponent("sessions")
-    let key = URLResourceKey.contentModificationDateKey
-    guard let items = FileManager.default.enumerator(at:root,includingPropertiesForKeys:[key],options:[.skipsHiddenFiles]) else { return nil }
-    var files = [(URL,Date)]()
-    for case let file as URL in items where file.pathExtension == "jsonl" {
-        if let date = try? file.resourceValues(forKeys:[key]).contentModificationDate { files.append((file,date)) }
-    }
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
-    var best: Sample?
-    for (file,modified) in files.sorted(by:{$0.1 > $1.1}) {
-        if let best, modified < best.time.addingTimeInterval(-2) { break }
-        guard let handle = try? FileHandle(forReadingFrom:file) else { continue }
-        defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { continue }
-        var end = size
-        var suffix = Data()
-        while end > 0 {
-            let start = end - min(end,131072)
-            guard (try? handle.seek(toOffset:start)) != nil,
-                  var data = try? handle.read(upToCount:Int(end-start)) else { break }
-            data.append(suffix)
-            var lines = data.split(separator:10,omittingEmptySubsequences:false)
-            if start > 0 { let head = lines.removeFirst(); suffix = head.count < 65536 ? Data(head) : Data() }
-            end = start
-            for line in lines.reversed() where line.count < 65536 && line.range(of:Data("\"rate_limits\"".utf8)) != nil {
-                guard let event = try? JSONDecoder().decode(Event.self,from:line),
-                      let limits = event.payload.rate_limits, (limits.limit_id ?? "codex") == "codex",
-                      let date = iso.date(from:event.timestamp) ?? ISO8601DateFormatter().date(from:event.timestamp) else { continue }
-                if date > (best?.time ?? .distantPast) { best = Sample(time:date,limits:limits) }
-                end = 0
-                break
-            }
-        }
-    }
-    return best
-}
-
 final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
     @Published var inspected: Point?
     @Published private var preferredChartMinutes: Int?
-    @Published var readings = LimitHistory()
+    @Published var snapshot = IndexSnapshot()
+    @Published var watching = false
+    var readings: LimitHistory { snapshot.current.history }
+    private let index = SessionIndex(cache:SessionIndex.cacheURL)
+    private let worker = DispatchQueue(label:"local.ali.TokenBar.index",qos:.utility)
+    private lazy var watcher = SessionWatcher { [weak self] in self?.refresh() }
+    private var needsScan = false
+    private var rebuild = false
+    var isStale: Bool {
+        guard let sample else { return true }
+        return snapshot.error != nil || Date().timeIntervalSince(sample.time) > 900 || windows.allSatisfy { $0.percent == nil }
+    }
+    func applyAppearance() {
+        let style = defaults.integer(forKey:"appearance")
+        NSApp.appearance = style == 0 ? nil : NSAppearance(named:style == 1 ? .aqua : .darkAqua)
+    }
     var sample: Sample? { readings.sample }
     var points: [Point] { readings.points }
     var windows: [Window] { sample?.limits.windows ?? [] }
@@ -115,7 +85,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }()
     @objc func showAnalytics() {
         if panel.isVisible { closePanel() }
-        usage.reload()
+        usage.hovered = nil
+        refresh()
         analytics.contentView = NSHostingView(rootView:Insights(monitor:self,store:usage))
         NSApp.activate(ignoringOtherApps:true)
         analytics.makeKeyAndOrderFront(nil)
@@ -292,27 +263,38 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     let menu = NSMenu()
-    var busy = false
+    @Published var busy = false
     var mode = UserDefaults.standard.integer(forKey:"display")
     let login = SMAppService.mainApp
     lazy var settings:NSWindow = {
-        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:490,height:540),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:710,height:546),styleMask:[.titled,.closable],backing:.buffered,defer:false)
         w.isReleasedWhenClosed = false
         w.center()
         return w
     }()
-    func setup(_ welcome:Bool) {
+    func setup(_ welcome:Bool, page:Int = 1) {
         if panel.isVisible { closePanel() }
         let prefs = Preferences()
         prefs.welcome = welcome
-        prefs.page = welcome ? 0 : 1
+        prefs.page = welcome ? 0 : page
         settings.title = welcome ? "Welcome to TokenBar" : "TokenBar Settings"
         settings.contentView = NSHostingView(rootView:Setup(model:prefs,monitor:self))
         NSApp.activate(ignoringOtherApps:true)
         settings.makeKeyAndOrderFront(nil)
     }
     @objc func showSettings() { setup(false) }
+    @objc func showDiagnostics() { setup(false,page:5) }
+    @objc func showFeedback() { setup(false,page:6) }
     func start() {
+        applyAppearance()
+        let main = NSMenu()
+        let edit = NSMenu(title:"Edit")
+        let editItem = main.addItem(withTitle:"Edit",action:nil,keyEquivalent:"")
+        editItem.submenu = edit
+        for (title,action,key) in [("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")] {
+            edit.addItem(withTitle:title,action:NSSelectorFromString(action),keyEquivalent:key)
+        }
+        NSApp.mainMenu = main
         status.button?.imagePosition = .imageLeading
         status.button?.font = .menuBarFont(ofSize: 0)
         let legacy = [20,10,5].filter { defaults.object(forKey:"level\($0)") == nil || defaults.bool(forKey:"level\($0)") }
@@ -320,13 +302,17 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         status.button?.target = self
         status.button?.action = #selector(togglePanel)
         status.button?.sendAction(on:[.leftMouseUp,.rightMouseUp])
-        DispatchQueue.global(qos:.utility).async {
-            let data = history()
-            DispatchQueue.main.async {
-                self.readings.mergeHistory(data)
-                self.inspected = nil
-                self.pickLimit(); self.render()
+        NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+            guard let self, event.window === self.panel, self.panel.isVisible,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return event }
+            switch event.charactersIgnoringModifiers {
+            case "r": self.manualRefresh()
+            case ",": self.showSettings()
+            case "1": self.showAnalytics()
+            case "w": self.closePanel()
+            default: return event
             }
+            return nil
         }
         defaults.register(defaults:["firstDay":Calendar.current.firstWeekday,"scroll":true,"compact":1])
         if defaults.integer(forKey:"variant") != 0 { updateIcon() }
@@ -337,7 +323,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
         let clock = Timer(timeInterval:1,repeats:true) { _ in
             let now = Date().timeIntervalSince1970
-            if let limits = self.sample?.limits, [limits.primary,limits.secondary].compactMap({$0}).contains(where: { $0.resets_at-now <= 61 && $0.resets_at-now > -2 }) {
+            let nearReset = self.windows.contains { $0.resets_at-now <= 61 && $0.resets_at-now > -2 }
+            if nearReset || Int(now) % 30 == 0 {
                 self.pickLimit()
                 self.render()
                 if self.panel.isVisible { self.objectWillChange.send() }
@@ -348,7 +335,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         indexActions()
         render()
         refresh()
-        Timer.scheduledTimer(withTimeInterval:15,repeats:true) { _ in self.refresh() }
+        let fallback = Timer.scheduledTimer(withTimeInterval:180,repeats:true) { _ in self.refresh() }
+        fallback.tolerance = 20
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(refresh),name:NSWorkspace.didWakeNotification,object:nil)
     }
     @Published var refreshMessage:String?
@@ -360,29 +348,44 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         refreshMessage = "Checking local usage…"
         refresh()
     }
+    func rebuildCache() {
+        rebuild = true
+        manualRefresh()
+    }
     @objc func refresh() {
-        guard !busy else { return }
+        if busy { needsScan = true; return }
         busy = true
-        DispatchQueue.global(qos:.utility).async {
-            let value = latest()
-            DispatchQueue.main.async {
-                self.busy = false
-                if self.manualPending {
-                    self.manualPending = false
-                    let id = self.requestID
-                    self.refreshMessage = value == nil ? "No local reading found" :
-                        (value?.time == self.sample?.time ? "Checked · No new reading" : "Updated from Codex")
+        let reset = rebuild
+        rebuild = false
+        let active = watcher.start(root:sessionRoot)
+        if active != watching { watching = active }
+        worker.async { [self] in
+            let result = index.scan(rebuild:reset)
+            DispatchQueue.main.async { [self] in
+                busy = false
+                if manualPending && !needsScan {
+                    manualPending = false
+                    let id = requestID
+                    refreshMessage = result.error ?? (result.current.history.sample == nil ? result.status :
+                        (result.current.history.sample?.time == sample?.time ? "Checked · No new reading" : "Updated from Codex"))
                     DispatchQueue.main.asyncAfter(deadline:.now()+2.5) {
                         if self.requestID == id { self.refreshMessage = nil }
                     }
                 }
-                if let value {
-                    if self.readings.append(value) { self.inspected = nil }
-                    self.alerts.update(self.sample?.points ?? [],history:self.points)
+                let changed = result.active != snapshot.active || result.current.history.sample?.limits.planName != sample?.limits.planName
+                if result.error != nil && result.profiles.isEmpty && sample != nil {
+                    snapshot.error = result.error
+                    snapshot.checked = result.checked
+                } else {
+                    if changed || reset { inspected = nil }
+                    snapshot = result
+                    if let selected = usage.selected, result.profiles[selected] == nil { usage.selected = nil }
+                    alerts.selectProfile(result.active)
+                    alerts.update(sample?.points ?? [],history:points)
                 }
-                self.pickLimit()
-                if self.analytics.isVisible && Date().timeIntervalSince(self.usage.lastScan)>120 { self.usage.reload() }
-                self.render()
+                pickLimit()
+                render()
+                if needsScan { needsScan = false; refresh() }
             }
         }
     }
@@ -418,7 +421,9 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         status.length = ceil(button.intrinsicContentSize.width)+6
         let summary = windows.map { $0.name+" "+$0.barText }.joined(separator:" · ")
         let hint = windows.count > 1 && defaults.bool(forKey:"scroll") ? "\nScroll to switch limits" : ""
-        button.toolTip = (smart ? "Smart · "+label+" selected\n" : "")+summary+hint
+        let freshness = isStale ? (sample == nil ? snapshot.status : "Last known usage · Open Codex for a fresh reading") : snapshot.current.title
+        button.setAccessibilityLabel("TokenBar " + freshness + " " + summary)
+        button.toolTip = freshness + "\n" + (smart ? "Smart · "+label+" selected\n" : "")+summary+hint
     }
     func menuNeedsUpdate(_ menu:NSMenu) {
         menu.removeAllItems()
@@ -451,6 +456,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         }
         _ = row("Analytics…",#selector(showAnalytics))
         _ = row("Refresh",#selector(refresh))
+        _ = row("Diagnostics…",#selector(showDiagnostics))
+        _ = row("Send Feedback…",#selector(showFeedback))
         _ = row("About TokenBar",#selector(aboutApp))
         _ = row("Check for Updates…",#selector(updateApp))
         row("Settings…",#selector(showSettings)).keyEquivalent = ","
@@ -468,6 +475,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     @objc func quit() { NSApplication.shared.terminate(nil) }
 }
 @main struct TokenBar { static func main() {
+#if DEVELOPMENT
+if CommandLine.arguments.contains("--test-watch") { try! testWatch(); exit(0) }
+if CommandLine.arguments.contains("--test-index") { try! testIndex(); exit(0) }
+if CommandLine.arguments.contains("--screenshots") { try! screenshots(); exit(0) }
+#endif
 if CommandLine.arguments.contains("--test-smart") {
     precondition(countdown(59)=="59s" && countdown(60)=="1m" && countdown(3600)=="1h 0m" && countdown(0)=="—")
     let instant = Date().timeIntervalSince1970
@@ -480,10 +492,6 @@ if CommandLine.arguments.contains("--test-smart") {
     precondition(mock.limits.chartWindow(preferred:10080).window_minutes == 10080)
     var past = LimitHistory()
     past.append(mock)
-    var live = LimitHistory()
-    live.append(single)
-    live.mergeHistory(past)
-    precondition(live.points.map(\.minutes) == [10080])
     let switched = past.append(single)
     precondition(switched && past.points.map(\.minutes) == [10080])
     past.append(Sample(time:mock.time.addingTimeInterval(2),limits:weekly))
@@ -493,7 +501,8 @@ if CommandLine.arguments.contains("--test-smart") {
     let mockHistory = (0...2).map { i in Point(time:instant-Double(2-i)*600,reset:instant+5000,left:100-15*i,minutes:300) }
     precondition(smartChoice(mock,mockHistory,now:instant)==0)
     precondition(Pace(mockHistory,now:instant).speed == "Learning")
-    let rows = tokenRows()
+    let report = SessionIndex().scan()
+    let rows = report.current.rows
     print("tokens",rows.count,Set(rows.map{$0.model}).count)
 
     let now = Date().timeIntervalSince1970
@@ -519,13 +528,15 @@ if CommandLine.arguments.contains("--test-smart") {
     precondition(prefs.parsed == [15,5])
     prefs.levels = "100, 0"
     precondition(prefs.parsed == nil)
-    let data = history().points
+    let data = report.current.history.points
     print(data.count,"readings")
     for n in Set(data.map(\.minutes)).sorted() { print(n,forecast(data.filter{$0.minutes == n},now:now)) }
     exit(0)
 }
 if CommandLine.arguments.contains("--check") {
-    guard let reading = latest() else { exit(1) }
+    let report = SessionIndex().scan()
+    guard let reading = report.current.history.sample else { print(report.status); exit(1) }
+    print(report.current.title, report.files, "files",report.skipped,"skipped")
     print(reading.time,reading.limits.windows.map { $0.name+" "+$0.barText }.joined(separator:" | "))
     exit(0)
 }

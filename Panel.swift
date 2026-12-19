@@ -28,14 +28,29 @@ struct Dashboard: View {
                         Capsule().fill(tint(p)).frame(width:geo.size.width*Double(p)/100).animation(reduce ? nil : .easeOut(duration:0.22),value:p)
                         Rectangle().fill(Color(nsColor:.labelColor).opacity(0.48)).frame(width:1,height:6).offset(x:(geo.size.width-2)*budget/100)
                     }
-                }.frame(height:6).help("The tick marks the percentage of time remaining in this cycle.")
+                }.frame(height:6).help("The tick marks the percentage of time remaining in this cycle.").accessibilityHidden(true)
                 HStack {
                     Text(Double(p) < budget-2 ? "Above steady pace" : "Within steady pace")
                     Spacer()
                     Text("Resets "+(Calendar.current.isDateInToday(reset) ? reset.formatted(date:.omitted,time:.shortened) : reset.formatted(.dateTime.weekday().hour().minute())))
                 }.font(.system(size:12)).foregroundStyle(Color(nsColor:.labelColor).opacity(0.67))
-                Text(forecast(points,now:now)).font(.system(size:13))
+                let outlook = monitor.snapshot.error == nil ? prediction(points,now:now) : Prediction(message:"Waiting for fresh usage")
+                Text(outlook.message).font(.system(size:13))
                     .help(w.window_minutes >= 1440 ? "Estimate based on the last day." : "Estimate based on the last hour.")
+                HStack {
+                    if !monitor.isStale {
+                        Text("Safe pace " + safeRate(left:p,untilReset:w.resets_at-now))
+                            .help("Remaining percentage points divided by hours to reset. For the last hour, use at most the remaining balance.")
+                    }
+                    Spacer()
+                    if let confidence = outlook.confidence {
+                        Text(confidence + " confidence")
+                            .help("Based on how much history is available and how steady your usage has been.")
+                    }
+                }.font(.caption).foregroundStyle(.secondary)
+                if !monitor.isStale && spike(points) != nil {
+                    Label("Unusually fast usage",systemImage:"bolt.fill").foregroundStyle(.orange).font(.callout)
+                }
             } else { Text("Use Codex for a new reading.").foregroundStyle(.secondary) }
         }
     }
@@ -43,6 +58,10 @@ struct Dashboard: View {
         VStack(spacing:9) {
             HStack {
                 Text("TokenBar").font(.system(size:13,weight:.bold)).foregroundStyle(Color(nsColor:.labelColor))
+                if let plan = monitor.sample?.limits.planName {
+                    Text(plan).font(.caption.weight(.medium)).padding(.horizontal,7).padding(.vertical,3)
+                        .background(.quaternary,in:Capsule()).help(monitor.snapshot.current.title)
+                }
                 Spacer()
                 HStack(spacing:2) {
                     PanelAction(title:"Refresh",symbol:"arrow.clockwise") { monitor.manualRefresh() }.frame(width:27,height:24)
@@ -53,7 +72,11 @@ struct Dashboard: View {
             if let first = monitor.windows.first {
                 section(first)
                 if monitor.windows.count > 1 { rule; section(monitor.windows[1]) }
-            } else { Text("Waiting for Codex readings") }
+            } else {
+                Label(monitor.snapshot.status,systemImage:monitor.snapshot.error == nil ? "clock" : "exclamationmark.triangle")
+                    .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                Button("Open Diagnostics…") { monitor.showDiagnostics() }.buttonStyle(.link)
+            }
             rule
             HStack {
                 Text("Remaining · 24h").font(heading).foregroundStyle(detail)
@@ -72,7 +95,7 @@ struct Dashboard: View {
             let start = end.addingTimeInterval(-86400)
             let minutes = monitor.chartMinutes
             let data = monitor.points.filter { $0.minutes == minutes && $0.time >= start.timeIntervalSince1970 && $0.time <= end.timeIntervalSince1970 }
-            if data.isEmpty { Text("No readings for this period").frame(height:96) }
+            if data.isEmpty { Text(monitor.busy ? "Checking local usage…" : "No readings in the last 24 hours").foregroundStyle(.secondary).frame(height:96) }
             else {
                 Chart(data,id:\.time) { point in
                     PointMark(x:.value("Date",Date(timeIntervalSince1970:point.time)),y:.value("Remaining",point.left))
@@ -117,7 +140,13 @@ struct Dashboard: View {
                 if let message = monitor.refreshMessage { Text(message) }
                 else if let p = monitor.inspected, p.minutes == monitor.chartMinutes {
                     Text("\(p.left)% at \(Date(timeIntervalSince1970:p.time),style:.time)").monospacedDigit()
-                } else if let time = monitor.sample?.time { Text("Last reading \(time,style:.relative) ago") }
+                } else if let error = monitor.snapshot.error { Text(error).foregroundStyle(.orange) }
+                else if let time = monitor.sample?.time {
+                    Image(systemName:monitor.isStale ? "clock.badge.exclamationmark" : "checkmark.circle.fill")
+                        .foregroundStyle(monitor.isStale ? Color.orange : Color.green).accessibilityHidden(true)
+                    Text(monitor.isStale ? "Stale · \(time,style:.relative) ago" : "Last reading \(time,style:.relative) ago")
+                        .help("Send a Codex prompt to generate a new reading.")
+                }
                 Spacer()
             }.font(.system(size:12)).foregroundStyle(Color(nsColor:.labelColor).opacity(0.67))
             rule
@@ -126,6 +155,7 @@ struct Dashboard: View {
             PanelAction(title:"TokenBar Settings…",leading:true) { monitor.showSettings() }
                 .frame(maxWidth:.infinity).frame(height:28).padding(.horizontal,-8).padding(.vertical,-4)
         }.font(Font(NSFont.menuFont(ofSize:13))).foregroundStyle(Color(nsColor:.labelColor)).padding(.horizontal,14).padding(.vertical,9).frame(width:308)
+            .animation(reduce ? nil : .easeInOut(duration:0.2),value:monitor.snapshot.active)
     }
 }
 

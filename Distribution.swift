@@ -3,7 +3,7 @@ import SwiftUI
 import CoreSpotlight
 import Sparkle
 
-let releaseVersion = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.4.1"
+let releaseVersion = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.5"
 let projectURL = URL(string:"https://github.com/asamaree/TokenBar")!
 
 final class Distribution: NSObject {
@@ -46,9 +46,10 @@ struct ReleaseView:View {
             Text(news ? "What’s new in \(releaseVersion)" : "TokenBar \(releaseVersion)").font(.title.bold())
             if news {
                 VStack(alignment:.leading,spacing:14) {
-                    Label("The 24-hour chart now shows Weekly when that’s the only limit Codex reports.",systemImage:"chart.xyaxis.line")
-                    Label("The trend starts fresh when your plan or available limits change.",systemImage:"clock.arrow.circlepath")
-                    Label("Switching controls return when both limits are available again.",systemImage:"arrow.left.arrow.right")
+                    Label("View separate account and session histories in Analytics.",systemImage:"person.2")
+                    Label("Check your safe hourly pace and forecast confidence.",systemImage:"gauge.with.dots.needle.67percent")
+                    Label("Preview the menu bar, choose a theme and send feedback in Settings.",systemImage:"paintbrush")
+                    Label("Monitor file changes and check the local cache in Diagnostics.",systemImage:"stethoscope")
                 }.fixedSize(horizontal:false,vertical:true)
                 Button("Done") { distribution.news?.close() }.keyboardShortcut(.defaultAction)
             } else {
