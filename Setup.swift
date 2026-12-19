@@ -87,31 +87,37 @@ struct Setup: View {
     @ObservedObject var monitor:Monitor
     @Environment(\.accessibilityReduceMotion) var reduce
     var general: some View {
-        VStack(spacing:18) {
+        let single = monitor.windows.count == 1 ? monitor.windows.first : nil
+        let display = single.map { $0.window_minutes == 10080 ? 1 : 0 } ?? model.display
+        return VStack(spacing:18) {
             HStack(spacing:5) {
-                if model.style < 3 { Image(nsImage:statusIcon(72)) }
+                if model.style < 3 { Image(nsImage:statusIcon(display == 1 ? 46 : 72)) }
                 if model.style != 2 {
                     let example = ["72% · 2h 18m","72%","","72%","2h 18m","72% · 2h 18m"]
                     let weekly = ["46% · 3d 5h","46%","","46%","3d 5h","46% · 3d 5h"]
-                    Text(model.display == 2 ? example[model.style]+"  |  "+weekly[model.style] : (model.display == 1 ? weekly : example)[model.style])
+                    Text(display == 2 ? example[model.style]+"  |  "+weekly[model.style] : (display == 1 ? weekly : example)[model.style])
                 }
             }.font(.system(size:13)).padding(.horizontal,16).frame(height:34).background(.quaternary,in:Capsule()).help("Example usage")
             Form {
-                Picker("Usage limit",selection:$model.display) {
-                    Text("5-hour").tag(0); Text("Weekly").tag(1); Text("Both · 5-hour first").tag(2); Text("Smart · most urgent").tag(3)
+                if let single {
+                    LabeledContent("Usage limit",value:single.name)
+                } else {
+                    Picker("Usage limit",selection:$model.display) {
+                        Text("5-hour").tag(0); Text("Weekly").tag(1); Text("Both · 5-hour first").tag(2); Text("Smart · most urgent").tag(3)
+                    }
                 }
                 Picker("Menu bar",selection:$model.style) {
                     ForEach(0..<6,id:\.self) { i in
                         Text(["Icon + percentage + time","Icon + percentage","Icon only","Percentage only","Countdown only","Percentage + time"][i]).tag(i)
                     }
                 }
-                Toggle("Scroll over TokenBar to switch limits",isOn:$model.scroll)
+                if single == nil { Toggle("Scroll over TokenBar to switch limits",isOn:$model.scroll) }
                 Picker("First day of week",selection:$model.firstDay) {
                     ForEach(1...7,id:\.self) { i in Text(["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][i-1]).tag(i) }
                 }
                 Toggle("Launch at login",isOn:$model.login)
             }
-            Text("Smart prioritizes the earliest predicted shortage, then the lower remaining percentage. Scroll to cycle through 5-hour, Weekly, Both and Smart.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Text(single != nil ? "Codex reports one limit for this account. Switching options appear when more limits are available." : "Smart prioritizes the earliest predicted shortage, then the lower remaining percentage. Scroll to cycle through 5-hour, Weekly, Both and Smart.").foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
     }
     func hour(_ binding:Binding<Int>) -> some View {
@@ -137,8 +143,10 @@ struct Setup: View {
                 }
                 Text(model.parsed == nil ? "Enter percentages from 1 to 99 separated by commas." : "Use commas between levels. Leave blank for no thresholds.").font(.caption).foregroundStyle(.secondary)
                 Toggle("Warn if usage may reach zero before reset",isOn:$model.predict)
-                Toggle("Flag unusually fast 5-hour usage",isOn:$model.spikes)
-                    .help("At least 10 percentage points and twice the median of five or more prior active hours.")
+                if monitor.sample == nil || monitor.windows.contains(where: { $0.window_minutes == 300 }) {
+                    Toggle("Flag unusually fast 5-hour usage",isOn:$model.spikes)
+                        .help("At least 10 percentage points and twice the median of five or more prior active hours.")
+                }
                 Toggle("Notify at scheduled resets",isOn:$model.resets)
                 Toggle("Play a sound",isOn:$model.sounds)
                 HStack {

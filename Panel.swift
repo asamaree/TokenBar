@@ -35,7 +35,7 @@ struct Dashboard: View {
                     Text("Resets "+(Calendar.current.isDateInToday(reset) ? reset.formatted(date:.omitted,time:.shortened) : reset.formatted(.dateTime.weekday().hour().minute())))
                 }.font(.system(size:12)).foregroundStyle(Color(nsColor:.labelColor).opacity(0.67))
                 Text(forecast(points,now:now)).font(.system(size:13))
-                    .help("Estimate based on the last hour for the 5-hour limit or the last day for the weekly limit.")
+                    .help(w.window_minutes >= 1440 ? "Estimate based on the last day." : "Estimate based on the last hour.")
             } else { Text("Use Codex for a new reading.").foregroundStyle(.secondary) }
         }
     }
@@ -50,19 +50,28 @@ struct Dashboard: View {
                 }.frame(width:56,height:24)
             }.buttonStyle(.borderless).frame(height:24)
             rule
-            if let sample = monitor.sample {
-                section(sample.limits.primary)
-                if let weekly = sample.limits.secondary { rule; section(weekly) }
+            if let first = monitor.windows.first {
+                section(first)
+                if monitor.windows.count > 1 { rule; section(monitor.windows[1]) }
             } else { Text("Waiting for Codex readings") }
             rule
             HStack {
                 Text("Remaining · 24h").font(heading).foregroundStyle(detail)
                 Spacer()
-                Picker("Usage limit",selection:$monitor.chartMinutes) { Text("5-hour").tag(300); Text("Weekly").tag(10080) }.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).controlSize(.regular).fixedSize().help("Choose the limit shown in the chart")
+                if monitor.windows.count > 1 {
+                    Picker("Usage limit",selection:$monitor.chartMinutes) {
+                        ForEach(monitor.windows,id:\.window_minutes) { window in
+                            Text(window.name).tag(window.window_minutes)
+                        }
+                    }.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).controlSize(.regular).fixedSize().help("Choose the limit shown in the chart")
+                } else if let window = monitor.windows.first {
+                    Text(window.name)
+                }
             }
             let end = Date()
             let start = end.addingTimeInterval(-86400)
-            let data = monitor.points.filter { $0.minutes == monitor.chartMinutes && $0.time >= start.timeIntervalSince1970 && $0.time <= end.timeIntervalSince1970 }
+            let minutes = monitor.chartMinutes
+            let data = monitor.points.filter { $0.minutes == minutes && $0.time >= start.timeIntervalSince1970 && $0.time <= end.timeIntervalSince1970 }
             if data.isEmpty { Text("No readings for this period").frame(height:96) }
             else {
                 Chart(data,id:\.time) { point in

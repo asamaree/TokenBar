@@ -24,8 +24,8 @@ cat > "$dir/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>TokenBar.icns</string>
 <key>CFBundleName</key><string>TokenBar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>11</string>
-<key>CFBundleShortVersionString</key><string>1.4</string>
+<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>1.4.1</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>TokenBar</string><key>CFBundleURLSchemes</key><array><string>tokenbar</string></array></dict></array>
 <key>SUFeedURL</key><string>https://github.com/asamaree/TokenBar/releases/latest/download/appcast.xml</string>
 <key>SUPublicEDKey</key><string>5Viwc0fUTDPeCGzkX6SHRffDSLN8uPQG9MEwg0HcxO4=</string>

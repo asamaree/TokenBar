@@ -31,6 +31,15 @@ struct Limits: Decodable {
     let limit_id: String?
     let primary: Window
     let secondary: Window?
+    var plan_type: String? = nil
+
+    var windows: [Window] {
+        guard let secondary, secondary.window_minutes != primary.window_minutes else { return [primary] }
+        return [primary, secondary]
+    }
+    func chartWindow(preferred: Int?) -> Window {
+        windows.first { $0.window_minutes == preferred } ?? primary
+    }
 }
 struct Event: Decodable {
     struct Payload: Decodable { let rate_limits: Limits? }
@@ -83,8 +92,18 @@ func latest() -> Sample? {
 
 final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
     @Published var inspected: Point?
-    @Published var chartMinutes = 300
-    @Published var points = [Point]()
+    @Published private var preferredChartMinutes: Int?
+    @Published var readings = LimitHistory()
+    var sample: Sample? { readings.sample }
+    var points: [Point] { readings.points }
+    var windows: [Window] { sample?.limits.windows ?? [] }
+    var chartMinutes: Int {
+        get { sample?.limits.chartWindow(preferred:preferredChartMinutes).window_minutes ?? 0 }
+        set {
+            inspected = nil
+            preferredChartMinutes = newValue
+        }
+    }
     let usage = UsageStore()
     let distribution = Distribution()
     lazy var analytics:NSWindow = {
@@ -105,7 +124,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     var lastScroll = 0.0
     var gestureUsed = false
     func scroll(_ event:NSEvent) {
-        guard event.momentumPhase.isEmpty else { return }
+        guard windows.count > 1, event.momentumPhase.isEmpty else { return }
         if event.phase.contains(.began) || event.timestamp-lastScroll > 0.35 {
             gestureUsed = false
             scrollDistance = 0
@@ -135,6 +154,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }
     var focused = 0
     func pickLimit() {
+        guard windows.count > 1 else { focused = 0; return }
         focused = mode == 3 ? smartChoice(sample,points,now:Date().timeIntervalSince1970) : mode
     }
     func updateIcon() {
@@ -272,7 +292,6 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }
     let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
     let menu = NSMenu()
-    @Published var sample: Sample?
     var busy = false
     var mode = UserDefaults.standard.integer(forKey:"display")
     let login = SMAppService.mainApp
@@ -304,8 +323,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         DispatchQueue.global(qos:.utility).async {
             let data = history()
             DispatchQueue.main.async {
-                let last = data.last?.time ?? 0
-                self.points = data + self.points.filter { $0.time > last }
+                self.readings.mergeHistory(data)
+                self.inspected = nil
                 self.pickLimit(); self.render()
             }
         }
@@ -348,12 +367,6 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             let value = latest()
             DispatchQueue.main.async {
                 self.busy = false
-                if let value {
-                    if value.time.timeIntervalSince1970 > (self.points.last?.time ?? 0) {
-                        self.points = self.points.filter { $0.time >= Date().timeIntervalSince1970-30*86400 } + value.points
-                    }
-                    self.alerts.update(value.points,history:self.points)
-                }
                 if self.manualPending {
                     self.manualPending = false
                     let id = self.requestID
@@ -363,7 +376,10 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
                         if self.requestID == id { self.refreshMessage = nil }
                     }
                 }
-                if let value { self.sample = value }
+                if let value {
+                    if self.readings.append(value) { self.inspected = nil }
+                    self.alerts.update(self.sample?.points ?? [],history:self.points)
+                }
                 self.pickLimit()
                 if self.analytics.isVisible && Date().timeIntervalSince(self.usage.lastScan)>120 { self.usage.reload() }
                 self.render()
@@ -382,9 +398,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             if format == 4 { return countdown(w.resets_at-Date().timeIntervalSince1970) }
             return [1,3].contains(format) ? w.remaining : w.barText
         }
-        let label = focused == 1 ? "W" : "5h"
-        let prefix = mode == 3 ? label+" " : ""
-        let full = mode == 2 ? display(first)+"  |  "+display(second) : prefix+display(selected)
+        let both = mode == 2 && windows.count > 1
+        let smart = mode == 3 && windows.count > 1
+        let label = selected?.window_minutes == 10080 ? "W" : "5h"
+        let prefix = smart ? label+" " : ""
+        let full = both ? display(first)+"  |  "+display(second) : prefix+display(selected)
         let screen = button.window?.screen ?? NSScreen.main
         let span = screen?.auxiliaryTopRightArea?.width ?? screen?.frame.width ?? 1440
         let width = (full as NSString).size(withAttributes:[.font:NSFont.menuBarFont(ofSize:0)]).width+44
@@ -393,12 +411,14 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         let icons = format < 3
         button.image = icons ? statusIcon(selected?.percent) : nil
         button.imagePosition = format == 2 ? .imageOnly : icons ? .imageLeading : .noImage
-        var short = mode == 2 ? (first?.remaining ?? "—")+" | "+(second?.remaining ?? "—") : prefix+(selected?.remaining ?? "—")
+        var short = both ? (first?.remaining ?? "—")+" | "+(second?.remaining ?? "—") : prefix+(selected?.remaining ?? "—")
         if format == 4 { short = full }
         let title = format == 2 ? "" : (icons ? " " : "")+(small ? short : full)
         if button.title != title { button.title = title }
         status.length = ceil(button.intrinsicContentSize.width)+6
-        button.toolTip = (mode == 3 ? "Smart · "+label+" selected\n" : "")+"5-hour "+(first?.barText ?? "—")+" · Weekly "+(second?.barText ?? "—")+"\nScroll to switch limits"
+        let summary = windows.map { $0.name+" "+$0.barText }.joined(separator:" · ")
+        let hint = windows.count > 1 && defaults.bool(forKey:"scroll") ? "\nScroll to switch limits" : ""
+        button.toolTip = (smart ? "Smart · "+label+" selected\n" : "")+summary+hint
     }
     func menuNeedsUpdate(_ menu:NSMenu) {
         menu.removeAllItems()
@@ -419,13 +439,15 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             _ = row("Last reading  " + sample.time.formatted(date:.abbreviated,time:.shortened))
         } else { _ = row(busy ? "Checking local usage…" : "No reading yet. Send a Codex prompt.") }
         menu.addItem(.separator())
-        let choices = NSMenu()
-        row("Menu bar display").submenu = choices
-        for (index,title) in ["5-hour","Weekly","Both  ·  5-hour first","Smart"].enumerated() {
-            let item = choices.addItem(withTitle:title,action:#selector(selectMode(_:)),keyEquivalent:"")
-            item.target = self
-            item.tag = index
-            item.state = mode == index ? .on : .off
+        if windows.count > 1 {
+            let choices = NSMenu()
+            row("Menu bar display").submenu = choices
+            for (index,title) in [windows[0].name,windows[1].name,"Both  ·  \(windows[0].name) first","Smart"].enumerated() {
+                let item = choices.addItem(withTitle:title,action:#selector(selectMode(_:)),keyEquivalent:"")
+                item.target = self
+                item.tag = index
+                item.state = mode == index ? .on : .off
+            }
         }
         _ = row("Analytics…",#selector(showAnalytics))
         _ = row("Refresh",#selector(refresh))
@@ -451,6 +473,23 @@ if CommandLine.arguments.contains("--test-smart") {
     let instant = Date().timeIntervalSince1970
     let mock = Sample(time:.now,limits:Limits(limit_id:"codex",primary:Window(used_percent:30,resets_at:instant+5000,window_minutes:300),secondary:Window(used_percent:80,resets_at:instant+25000,window_minutes:10080)))
     precondition(smartChoice(mock,[],now:instant)==1)
+    let weekly = Limits(limit_id:"codex",primary:mock.limits.secondary!,secondary:nil,plan_type:"prolite")
+    let single = Sample(time:mock.time.addingTimeInterval(1),limits:weekly)
+    precondition(weekly.windows.count == 1 && weekly.chartWindow(preferred:300).window_minutes == 10080)
+    precondition(mock.limits.chartWindow(preferred:nil).window_minutes == 300)
+    precondition(mock.limits.chartWindow(preferred:10080).window_minutes == 10080)
+    var past = LimitHistory()
+    past.append(mock)
+    var live = LimitHistory()
+    live.append(single)
+    live.mergeHistory(past)
+    precondition(live.points.map(\.minutes) == [10080])
+    let switched = past.append(single)
+    precondition(switched && past.points.map(\.minutes) == [10080])
+    past.append(Sample(time:mock.time.addingTimeInterval(2),limits:weekly))
+    precondition(past.points.count == 2)
+    past.append(Sample(time:mock.time.addingTimeInterval(3),limits:mock.limits))
+    precondition(past.points.map(\.minutes) == [300,10080])
     let mockHistory = (0...2).map { i in Point(time:instant-Double(2-i)*600,reset:instant+5000,left:100-15*i,minutes:300) }
     precondition(smartChoice(mock,mockHistory,now:instant)==0)
     precondition(Pace(mockHistory,now:instant).speed == "Learning")
@@ -480,14 +519,14 @@ if CommandLine.arguments.contains("--test-smart") {
     precondition(prefs.parsed == [15,5])
     prefs.levels = "100, 0"
     precondition(prefs.parsed == nil)
-    let data = history()
+    let data = history().points
     print(data.count,"readings")
-    for n in [300,10080] { print(n,forecast(data.filter{$0.minutes == n},now:now)) }
+    for n in Set(data.map(\.minutes)).sorted() { print(n,forecast(data.filter{$0.minutes == n},now:now)) }
     exit(0)
 }
 if CommandLine.arguments.contains("--check") {
     guard let reading = latest() else { exit(1) }
-    print(reading.time,reading.limits.primary.barText,reading.limits.secondary?.barText ?? "—")
+    print(reading.time,reading.limits.windows.map { $0.name+" "+$0.barText }.joined(separator:" | "))
     exit(0)
 }
 let app = NSApplication.shared

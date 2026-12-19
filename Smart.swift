@@ -9,21 +9,66 @@ struct Point {
 }
 extension Sample {
     var points: [Point] {
-        [limits.primary,limits.secondary].compactMap { w in
-            guard let w, w.resets_at > time.timeIntervalSince1970 else { return nil }
+        limits.windows.compactMap { w in
+            guard w.resets_at > time.timeIntervalSince1970 else { return nil }
             return Point(time:time.timeIntervalSince1970,reset:w.resets_at,left:Int(max(0,min(100,100-w.used_percent)).rounded()),minutes:w.window_minutes)
         }
     }
 }
 
+// A weekly reading can belong to either a single-limit or a dual-limit plan.
+// Keep only the current uninterrupted run, even after switching back.
+struct LimitHistory {
+    private(set) var sample: Sample?
+    private(set) var points = [Point]()
+    private var plan: String?
+    private var lastSwitch: Date?
+
+    private func matches(_ limits: Limits) -> Bool {
+        guard let sample else { return true }
+        if let plan, let next = limits.plan_type, plan != next { return false }
+        return Set(sample.limits.windows.map(\.window_minutes)) == Set(limits.windows.map(\.window_minutes))
+    }
+
+    @discardableResult
+    mutating func append(_ value: Sample) -> Bool {
+        if let sample, value.time < sample.time { return false }
+        let changed = !matches(value.limits)
+        if changed {
+            points.removeAll()
+            plan = nil
+            lastSwitch = value.time
+        } else if sample?.time == value.time { return false }
+        plan = value.limits.plan_type ?? plan
+        sample = value
+        let cutoff = value.time.timeIntervalSince1970 - 30*86400
+        if let first = points.first, first.time < cutoff {
+            points.removeAll { $0.time < cutoff }
+        }
+        points += value.points
+        return changed
+    }
+
+    // The background scan can finish after the first live refresh.
+    mutating func mergeHistory(_ past: LimitHistory) {
+        guard let last = past.sample else { return }
+        guard let sample, sample.time > last.time else { self = past; return }
+        if let lastSwitch, lastSwitch > last.time { return }
+        guard past.matches(sample.limits), plan == nil || past.plan == nil || plan == past.plan else { return }
+        points = past.points + points.filter { $0.time > last.time.timeIntervalSince1970 }
+        plan = plan ?? past.plan
+        lastSwitch = past.lastSwitch
+    }
+}
+
 // Read only rate limit records. No chat text or credentials are stored.
-func history() -> [Point] {
+func history() -> LimitHistory {
     let root = (ProcessInfo.processInfo.environment["CODEX_HOME"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")).appendingPathComponent("sessions")
     let cutoff = Date().addingTimeInterval(-30*86400)
-    guard let files = FileManager.default.enumerator(at:root,includingPropertiesForKeys:[.contentModificationDateKey]) else { return [] }
+    guard let files = FileManager.default.enumerator(at:root,includingPropertiesForKeys:[.contentModificationDateKey]) else { return LimitHistory() }
     let iso = ISO8601DateFormatter()
     iso.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
-    var points = [Point]()
+    var samples = [Sample]()
     var line:UnsafeMutablePointer<CChar>?
     var capacity = 0
     defer { free(line) }
@@ -37,10 +82,13 @@ func history() -> [Point] {
                 let event = try? JSONDecoder().decode(Event.self,from:Data(bytes:line,count:count)),
                 let limits = event.payload.rate_limits,(limits.limit_id ?? "codex") == "codex",
                 let date = iso.date(from:event.timestamp) ?? ISO8601DateFormatter().date(from:event.timestamp),date >= cutoff else { continue }
-            points += Sample(time:date,limits:limits).points
+            samples.append(Sample(time:date,limits:limits))
         }
     }
-    return points.sorted { $0.time < $1.time }
+    samples.sort { $0.time < $1.time }
+    var result = LimitHistory()
+    for sample in samples { result.append(sample) }
+    return result
 }
 
 func forecast(_ readings:[Point], now:Double) -> String {
@@ -123,6 +171,13 @@ final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     }
     func update(_ points:[Point], history:[Point]) {
         guard defaults.bool(forKey:"alerts") else { return }
+        for minutes in [300,10080] where !points.contains(where: { $0.minutes == minutes }) {
+            let key = "alert-\(minutes)"
+            if defaults.bool(forKey:key+"-scheduled") {
+                center.removePendingNotificationRequests(withIdentifiers:[key+"-reset"])
+                defaults.removeObject(forKey:key+"-scheduled")
+            }
+        }
         let now = Date().timeIntervalSince1970
         let levels = (defaults.array(forKey:"levels") as? [Int]) ?? [20,10,5]
         for p in points where p.reset > now {
