@@ -335,8 +335,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         indexActions()
         render()
         refresh()
-        let fallback = Timer.scheduledTimer(withTimeInterval:180,repeats:true) { _ in self.refresh() }
-        fallback.tolerance = 20
+        let fallback = Timer.scheduledTimer(withTimeInterval:90,repeats:true) { _ in self.refresh() }
+        fallback.tolerance = 10
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(refresh),name:NSWorkspace.didWakeNotification,object:nil)
     }
     @Published var refreshMessage:String?
@@ -363,6 +363,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             let result = index.scan(rebuild:reset)
             DispatchQueue.main.async { [self] in
                 busy = false
+                watcher.follow(result.recentFiles)
                 if manualPending && !needsScan {
                     manualPending = false
                     let id = requestID

@@ -29,6 +29,7 @@ struct Profile {
     var title = ""
 }
 struct IndexSnapshot {
+    var recentFiles = [UInt64:URL]()
     var profiles = [String:Profile]()
     var active = ""
     var files = 0, skipped = 0, bytesRead: Int64 = 0
@@ -198,6 +199,7 @@ final class SessionIndex {
             return result
         }
         var seen = Set<String>()
+        var recent = [(Date,UInt64,URL)]()
         for case let file as URL in files where file.pathExtension == "jsonl" {
             guard let attrs = try? fm.attributesOfItem(atPath:file.path),
                   attrs[.type] as? FileAttributeType == .typeRegular,
@@ -205,6 +207,7 @@ final class SessionIndex {
                   let size = (attrs[.size] as? NSNumber)?.int64Value,
                   let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value else { continue }
             guard modified >= cutoff else { continue }
+            recent.append((modified,inode,file))
             let id = digest(file.path)
             seen.insert(id)
             var cursor = cursors[id] ?? Cursor()
@@ -243,6 +246,9 @@ final class SessionIndex {
             }
         } else { result.error = "Some sessions were unreadable. Retrying…" }
         result.files = seen.count
+        for (_,inode,file) in recent.sorted(by: { $0.0 > $1.0 }).prefix(4) {
+            result.recentFiles[inode] = file
+        }
         result.skipped = cursors.values.reduce(0) { $0 + $1.skipped }
         let entries = cursors.values.flatMap(\.entries).filter { $0.time >= cutoff }.sorted {
             $0.time == $1.time ? $0.profile < $1.profile : $0.time < $1.time
@@ -273,8 +279,34 @@ final class SessionIndex {
 final class SessionWatcher {
     private var stream:FSEventStreamRef?
     private var pending:DispatchWorkItem?
+    private var sources = [UInt64:DispatchSourceFileSystemObject]()
     private let changed:()->Void
     init(_ changed:@escaping () -> Void) { self.changed = changed }
+    // Directory events can be delayed when Codex keeps a log open. Limit the
+    // extra descriptors to recently active files and coalesce bursts of writes.
+    func follow(_ files:[UInt64:URL]) {
+        for inode in Set(sources.keys).subtracting(files.keys) {
+            sources.removeValue(forKey:inode)?.cancel()
+        }
+        for (inode,file) in files where sources[inode] == nil {
+            let fd = open(file.path,O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor:fd,eventMask:[.extend,.write,.rename,.delete],queue:.main)
+            source.setEventHandler { [weak self] in self?.schedule() }
+            source.setCancelHandler { close(fd) }
+            sources[inode] = source
+            source.resume()
+        }
+    }
+    private func schedule() {
+        guard pending == nil else { return }
+        let next = DispatchWorkItem { [weak self] in
+            self?.pending = nil
+            self?.changed()
+        }
+        pending = next
+        DispatchQueue.main.asyncAfter(deadline:.now()+1.5,execute:next)
+    }
     func start(root:URL) -> Bool {
         if stream != nil { return true }
         guard FileManager.default.fileExists(atPath:root.path) else { return false }
@@ -282,10 +314,7 @@ final class SessionWatcher {
         guard let watcher = FSEventStreamCreate(nil,{ _,context,_,_,_,_ in
             guard let context else { return }
             let owner = Unmanaged<SessionWatcher>.fromOpaque(context).takeUnretainedValue()
-            owner.pending?.cancel()
-            let next = DispatchWorkItem { [weak owner] in owner?.changed() }
-            owner.pending = next
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.6,execute:next)
+            owner.schedule()
         },&context,[root.path] as CFArray,FSEventStreamEventId(kFSEventStreamEventIdSinceNow),1.2,FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)) else { return false }
         FSEventStreamSetDispatchQueue(watcher,.main)
         guard FSEventStreamStart(watcher) else { FSEventStreamInvalidate(watcher); FSEventStreamRelease(watcher); return false }
@@ -294,6 +323,7 @@ final class SessionWatcher {
     }
     deinit {
         pending?.cancel()
+        for source in sources.values { source.cancel() }
         if let stream { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
     }
 }

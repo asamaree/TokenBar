@@ -12,6 +12,17 @@ func testWatch() throws {
     withExtendedLifetime(watcher) { RunLoop.main.run(until:Date().addingTimeInterval(6)) }
     precondition(events > 0)
     print("File event received")
+    let file = root.appendingPathComponent("event.jsonl")
+    let handle = try FileHandle(forWritingTo:file)
+    defer { try? handle.close() }
+    var writes = 0
+    let direct = SessionWatcher { writes += 1 }
+    direct.follow([1:file])
+    try handle.seekToEnd()
+    try handle.write(contentsOf:Data("append".utf8))
+    withExtendedLifetime(direct) { RunLoop.main.run(until:Date().addingTimeInterval(3)) }
+    precondition(writes > 0)
+    print("Append received while file was still open")
 }
 
 func testIndex() throws {
