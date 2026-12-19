@@ -1,0 +1,505 @@
+import SwiftUI
+import UserNotifications
+import ServiceManagement
+import Cocoa
+
+struct Window: Decodable {
+    let used_percent: Double
+    let resets_at: Double
+    let window_minutes: Int
+    var percent: Int? {
+        if resets_at <= Date().timeIntervalSince1970 { return nil }
+        return Int(max(0,min(100,100-used_percent)).rounded())
+    }
+    var remaining: String {
+        percent.map { "\($0)%" } ?? "—"
+    }
+    var barText: String {
+        let seconds = resets_at - Date().timeIntervalSince1970
+        guard seconds > 0 else { return "—" }
+        return remaining + " · " + countdown(seconds)
+    }
+    var name: String {
+        switch window_minutes {
+        case 300: return "5-hour"
+        case 10080: return "Weekly"
+        default: return "\(window_minutes) min"
+        }
+    }
+}
+struct Limits: Decodable {
+    let limit_id: String?
+    let primary: Window
+    let secondary: Window?
+}
+struct Event: Decodable {
+    struct Payload: Decodable { let rate_limits: Limits? }
+    let timestamp: String
+    let payload: Payload
+}
+struct Sample {
+    let time: Date
+    let limits: Limits
+}
+func latest() -> Sample? {
+    let env = ProcessInfo.processInfo.environment
+    let root = (env["CODEX_HOME"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")).appendingPathComponent("sessions")
+    let key = URLResourceKey.contentModificationDateKey
+    guard let items = FileManager.default.enumerator(at:root,includingPropertiesForKeys:[key],options:[.skipsHiddenFiles]) else { return nil }
+    var files = [(URL,Date)]()
+    for case let file as URL in items where file.pathExtension == "jsonl" {
+        if let date = try? file.resourceValues(forKeys:[key]).contentModificationDate { files.append((file,date)) }
+    }
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
+    var best: Sample?
+    for (file,modified) in files.sorted(by:{$0.1 > $1.1}) {
+        if let best, modified < best.time.addingTimeInterval(-2) { break }
+        guard let handle = try? FileHandle(forReadingFrom:file) else { continue }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { continue }
+        var end = size
+        var suffix = Data()
+        while end > 0 {
+            let start = end - min(end,131072)
+            guard (try? handle.seek(toOffset:start)) != nil,
+                  var data = try? handle.read(upToCount:Int(end-start)) else { break }
+            data.append(suffix)
+            var lines = data.split(separator:10,omittingEmptySubsequences:false)
+            if start > 0 { let head = lines.removeFirst(); suffix = head.count < 65536 ? Data(head) : Data() }
+            end = start
+            for line in lines.reversed() where line.count < 65536 && line.range(of:Data("\"rate_limits\"".utf8)) != nil {
+                guard let event = try? JSONDecoder().decode(Event.self,from:line),
+                      let limits = event.payload.rate_limits, (limits.limit_id ?? "codex") == "codex",
+                      let date = iso.date(from:event.timestamp) ?? ISO8601DateFormatter().date(from:event.timestamp) else { continue }
+                if date > (best?.time ?? .distantPast) { best = Sample(time:date,limits:limits) }
+                end = 0
+                break
+            }
+        }
+    }
+    return best
+}
+
+final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, ObservableObject {
+    @Published var inspected: Point?
+    @Published var chartMinutes = 300
+    @Published var points = [Point]()
+    let usage = UsageStore()
+    let distribution = Distribution()
+    lazy var analytics:NSWindow = {
+        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:780,height:658),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
+        w.isReleasedWhenClosed = false
+        w.title = "TokenBar Analytics"
+        w.center()
+        return w
+    }()
+    @objc func showAnalytics() {
+        if panel.isVisible { closePanel() }
+        usage.reload()
+        analytics.contentView = NSHostingView(rootView:Insights(monitor:self,store:usage))
+        NSApp.activate(ignoringOtherApps:true)
+        analytics.makeKeyAndOrderFront(nil)
+    }
+    var scrollDistance:CGFloat = 0
+    var lastScroll = 0.0
+    var gestureUsed = false
+    func scroll(_ event:NSEvent) {
+        guard event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) || event.timestamp-lastScroll > 0.35 {
+            gestureUsed = false
+            scrollDistance = 0
+        }
+        lastScroll = event.timestamp
+        guard !gestureUsed else { return }
+        scrollDistance += event.scrollingDeltaY
+        if abs(scrollDistance) >= (event.hasPreciseScrollingDeltas ? 14 : 1) {
+            gestureUsed = true
+            setMode((mode+(scrollDistance > 0 ? 1 : 3))%4)
+        }
+    }
+    func application(_ application:NSApplication, open urls:[URL]) {
+        for url in urls where url.scheme == "tokenbar" {
+
+            switch url.host {
+            case "analytics": showAnalytics()
+            case "settings": showSettings()
+            case "usage": if !panel.isVisible { togglePanel() }
+            default: break
+            }
+        }
+    }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
+        if !flag { showAnalytics() }
+        return true
+    }
+    var focused = 0
+    func pickLimit() {
+        focused = mode == 3 ? smartChoice(sample,points,now:Date().timeIntervalSince1970) : mode
+    }
+    func updateIcon() {
+        let variant = defaults.integer(forKey:"variant")
+        let name = ["TokenBar","Light","Dark","Mono"][variant]
+        if let file = Bundle.main.url(forResource:name,withExtension:"icns"),let image = NSImage(contentsOf:file) {
+            NSApp.applicationIconImage = image
+        }
+    }
+    let alerts = Alerts()
+    lazy var panel: NSPanel = {
+        let p = DropPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        p.isReleasedWhenClosed = false
+        p.isMovable = false
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = false
+        p.acceptsMouseMovedEvents = true
+        p.level = .popUpMenu
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.transient,.moveToActiveSpace,.fullScreenAuxiliary]
+        p.delegate = self
+        return p
+    }()
+    let selection = MenuSelection(frame:.zero)
+    lazy var shade: NSPanel = {
+        let w = NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.ignoresMouseEvents = true
+        w.hasShadow = false
+        w.hidesOnDeactivate = false
+        w.level = .popUpMenu
+        w.collectionBehavior = [.transient,.moveToActiveSpace,.fullScreenAuxiliary]
+        return w
+    }()
+    var outside: Any?
+    var localClick: Any?
+    var fadeID = 0
+    func closePanel() {
+        fadeID += 1
+        let current = fadeID
+        guard panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { finishClose(); return }
+        panel.ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.11
+            panel.animator().alphaValue = 0
+            shade.animator().alphaValue = 0
+        } completionHandler: {
+            if current == self.fadeID { self.finishClose() }
+        }
+    }
+    func finishClose() {
+        if let outside { NSEvent.removeMonitor(outside); self.outside = nil }
+        if let localClick { NSEvent.removeMonitor(localClick); self.localClick = nil }
+        selection.removeFromSuperview()
+        panel.removeChildWindow(shade)
+        shade.orderOut(nil)
+        status.button?.highlight(false)
+        panel.orderOut(nil)
+        panel.ignoresMouseEvents = false
+        panel.contentView = nil
+        inspected = nil
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        if panel.isVisible && !panel.frame.contains(NSEvent.mouseLocation) && status.button?.window?.frame.contains(NSEvent.mouseLocation) != true { closePanel() }
+    }
+    func showPanel(_ button:NSStatusBarButton) {
+        guard let window = button.window, let screen = window.screen ?? NSScreen.main else { return }
+        let anchor = window.convertToScreen(button.convert(button.bounds,to:nil))
+        let visible = screen.visibleFrame
+        let top = min(visible.maxY,anchor.minY)-2
+        let measure = NSHostingView(rootView:Dashboard(monitor:self))
+        let height = min(sample == nil ? 490 : ceil(measure.fittingSize.height)+1,top-visible.minY-8)
+        guard height > 0 else { return }
+        let width:CGFloat = 308
+        let x = min(max(visible.minX+6,anchor.midX-width/2),visible.maxX-width-6)
+        let frame = NSRect(x:x.rounded(),y:top-height,width:width,height:height)
+        let bg = NSGlassEffectView(frame:NSRect(origin:.zero,size:frame.size))
+        bg.style = .regular
+        bg.cornerRadius = 17
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 17
+        bg.layer?.cornerCurve = .continuous
+        bg.layer?.masksToBounds = true
+        let host = NSHostingView(rootView:PanelBody(monitor:self,height:height))
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        host.frame = bg.bounds
+        host.autoresizingMask = [.width,.height]
+        bg.contentView = host
+        panel.setFrame(frame,display:false)
+        panel.contentView = bg
+        bg.layoutSubtreeIfNeeded()
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.alphaValue = animate ? 0 : 1
+        shade.alphaValue = panel.alphaValue
+        panel.makeKeyAndOrderFront(nil)
+        let shadowFrame = frame.insetBy(dx:-44,dy:-44)
+        shade.setFrame(shadowFrame,display:false)
+        shade.contentView = PanelShadow(frame:NSRect(origin:.zero,size:shadowFrame.size))
+        panel.addChildWindow(shade,ordered:.below)
+        shade.order(.below,relativeTo:panel.windowNumber)
+        if animate {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.16
+                panel.animator().alphaValue = 1
+                shade.animator().alphaValue = 1
+            }
+        }
+        if let container = window.contentView {
+            selection.frame = NSRect(x:0,y:container.bounds.midY-12,width:container.bounds.width,height:24)
+            selection.autoresizingMask = [.width,.minYMargin,.maxYMargin]
+            container.addSubview(selection,positioned:.below,relativeTo:nil)
+        }
+        let events:NSEvent.EventTypeMask = [.leftMouseDown,.rightMouseDown,.otherMouseDown]
+        outside = NSEvent.addGlobalMonitorForEvents(matching:events) { [weak self] _ in self?.closePanel() }
+        localClick = NSEvent.addLocalMonitorForEvents(matching:events) { [weak self] event in
+            if let self, event.window !== self.panel, event.window !== self.status.button?.window,
+               event.window?.parent !== self.panel, event.window?.level.rawValue ?? 0 < self.panel.level.rawValue { self.closePanel() }
+            return event
+        }
+    }
+
+    @objc func togglePanel() {
+        guard let button = status.button else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            closePanel()
+            menu.popUp(positioning:nil,at:NSPoint(x:0,y:button.bounds.minY),in:button)
+        } else if panel.isVisible { closePanel() }
+        else {
+            refresh()
+            showPanel(button)
+        }
+    }
+    let status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+    let menu = NSMenu()
+    @Published var sample: Sample?
+    var busy = false
+    var mode = UserDefaults.standard.integer(forKey:"display")
+    let login = SMAppService.mainApp
+    lazy var settings:NSWindow = {
+        let w = NSWindow(contentRect:NSRect(x:0,y:0,width:490,height:540),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        w.isReleasedWhenClosed = false
+        w.center()
+        return w
+    }()
+    func setup(_ welcome:Bool) {
+        if panel.isVisible { closePanel() }
+        let prefs = Preferences()
+        prefs.welcome = welcome
+        prefs.page = welcome ? 0 : 1
+        settings.title = welcome ? "Welcome to TokenBar" : "TokenBar Settings"
+        settings.contentView = NSHostingView(rootView:Setup(model:prefs,monitor:self))
+        NSApp.activate(ignoringOtherApps:true)
+        settings.makeKeyAndOrderFront(nil)
+    }
+    @objc func showSettings() { setup(false) }
+    func start() {
+        status.button?.imagePosition = .imageLeading
+        status.button?.font = .menuBarFont(ofSize: 0)
+        let legacy = [20,10,5].filter { defaults.object(forKey:"level\($0)") == nil || defaults.bool(forKey:"level\($0)") }
+        defaults.register(defaults:["levels":legacy,"resets":true,"style":defaults.bool(forKey:"hideTime") ? 1 : 0,"predict":true,"spikes":true,"sounds":true,"cooldown":15,"fromHour":22,"toHour":8])
+        status.button?.target = self
+        status.button?.action = #selector(togglePanel)
+        status.button?.sendAction(on:[.leftMouseUp,.rightMouseUp])
+        DispatchQueue.global(qos:.utility).async {
+            let data = history()
+            DispatchQueue.main.async {
+                let last = data.last?.time ?? 0
+                self.points = data + self.points.filter { $0.time > last }
+                self.pickLimit(); self.render()
+            }
+        }
+        defaults.register(defaults:["firstDay":Calendar.current.firstWeekday,"scroll":true,"compact":1])
+        if defaults.integer(forKey:"variant") != 0 { updateIcon() }
+        NSEvent.addLocalMonitorForEvents(matching:.scrollWheel) { [weak self] event in
+            guard let self,defaults.bool(forKey:"scroll"),event.window === self.status.button?.window else { return event }
+            self.scroll(event)
+            return nil
+        }
+        let clock = Timer(timeInterval:1,repeats:true) { _ in
+            let now = Date().timeIntervalSince1970
+            if let limits = self.sample?.limits, [limits.primary,limits.secondary].compactMap({$0}).contains(where: { $0.resets_at-now <= 61 && $0.resets_at-now > -2 }) {
+                self.pickLimit()
+                self.render()
+                if self.panel.isVisible { self.objectWillChange.send() }
+            }
+        }
+        RunLoop.main.add(clock,forMode:.common)
+        menu.delegate = self
+        indexActions()
+        render()
+        refresh()
+        Timer.scheduledTimer(withTimeInterval:15,repeats:true) { _ in self.refresh() }
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(refresh),name:NSWorkspace.didWakeNotification,object:nil)
+    }
+    @Published var refreshMessage:String?
+    var requestID = 0
+    var manualPending = false
+    func manualRefresh() {
+        requestID += 1
+        manualPending = true
+        refreshMessage = "Checking local usage…"
+        refresh()
+    }
+    @objc func refresh() {
+        guard !busy else { return }
+        busy = true
+        DispatchQueue.global(qos:.utility).async {
+            let value = latest()
+            DispatchQueue.main.async {
+                self.busy = false
+                if let value {
+                    if value.time.timeIntervalSince1970 > (self.points.last?.time ?? 0) {
+                        self.points = self.points.filter { $0.time >= Date().timeIntervalSince1970-30*86400 } + value.points
+                    }
+                    self.alerts.update(value.points,history:self.points)
+                }
+                if self.manualPending {
+                    self.manualPending = false
+                    let id = self.requestID
+                    self.refreshMessage = value == nil ? "No local reading found" :
+                        (value?.time == self.sample?.time ? "Checked · No new reading" : "Updated from Codex")
+                    DispatchQueue.main.asyncAfter(deadline:.now()+2.5) {
+                        if self.requestID == id { self.refreshMessage = nil }
+                    }
+                }
+                if let value { self.sample = value }
+                self.pickLimit()
+                if self.analytics.isVisible && Date().timeIntervalSince(self.usage.lastScan)>120 { self.usage.reload() }
+                self.render()
+            }
+        }
+    }
+    func render() {
+        let first = sample?.limits.primary
+        let second = sample?.limits.secondary
+        let selected = focused == 1 ? second : first
+        let format = defaults.integer(forKey:"style")
+        let compact = defaults.integer(forKey:"compact")
+        guard let button = status.button else { return }
+        func display(_ w:Window?) -> String {
+            guard let w else { return "—" }
+            if format == 4 { return countdown(w.resets_at-Date().timeIntervalSince1970) }
+            return [1,3].contains(format) ? w.remaining : w.barText
+        }
+        let label = focused == 1 ? "W" : "5h"
+        let prefix = mode == 3 ? label+" " : ""
+        let full = mode == 2 ? display(first)+"  |  "+display(second) : prefix+display(selected)
+        let screen = button.window?.screen ?? NSScreen.main
+        let span = screen?.auxiliaryTopRightArea?.width ?? screen?.frame.width ?? 1440
+        let width = (full as NSString).size(withAttributes:[.font:NSFont.menuBarFont(ofSize:0)]).width+44
+        let crowded = (screen?.auxiliaryTopRightArea != nil ? span < width+320 : span < 1300 && width > 120) || (button.window?.frame.minX ?? 999) < (screen?.frame.minX ?? 0)+420
+        let small = compact == 2 || (compact == 1 && crowded)
+        let icons = format < 3
+        button.image = icons ? statusIcon(selected?.percent) : nil
+        button.imagePosition = format == 2 ? .imageOnly : icons ? .imageLeading : .noImage
+        var short = mode == 2 ? (first?.remaining ?? "—")+" | "+(second?.remaining ?? "—") : prefix+(selected?.remaining ?? "—")
+        if format == 4 { short = full }
+        let title = format == 2 ? "" : (icons ? " " : "")+(small ? short : full)
+        if button.title != title { button.title = title }
+        status.length = ceil(button.intrinsicContentSize.width)+6
+        button.toolTip = (mode == 3 ? "Smart · "+label+" selected\n" : "")+"5-hour "+(first?.barText ?? "—")+" · Weekly "+(second?.barText ?? "—")+"\nScroll to switch limits"
+    }
+    func menuNeedsUpdate(_ menu:NSMenu) {
+        menu.removeAllItems()
+        func row(_ title:String,_ action:Selector? = nil) -> NSMenuItem {
+            let item = menu.addItem(withTitle:title,action:action,keyEquivalent:"")
+            item.target = self
+            return item
+        }
+        _ = row("Codex  ·  Usage remaining")
+        if let sample {
+            for w in [sample.limits.primary,sample.limits.secondary].compactMap({$0}) {
+                menu.addItem(.separator())
+                _ = row(w.name + "     " + (w.remaining == "—" ? "Awaiting update" : w.remaining + " left"))
+                let reset = Date(timeIntervalSince1970:w.resets_at)
+                _ = row(reset > Date() ? "Resets " + reset.formatted(date:.abbreviated,time:.shortened) : "Use Codex for a new reading")
+            }
+            menu.addItem(.separator())
+            _ = row("Last reading  " + sample.time.formatted(date:.abbreviated,time:.shortened))
+        } else { _ = row(busy ? "Checking local usage…" : "No reading yet. Send a Codex prompt.") }
+        menu.addItem(.separator())
+        let choices = NSMenu()
+        row("Menu bar display").submenu = choices
+        for (index,title) in ["5-hour","Weekly","Both  ·  5-hour first","Smart"].enumerated() {
+            let item = choices.addItem(withTitle:title,action:#selector(selectMode(_:)),keyEquivalent:"")
+            item.target = self
+            item.tag = index
+            item.state = mode == index ? .on : .off
+        }
+        _ = row("Analytics…",#selector(showAnalytics))
+        _ = row("Refresh",#selector(refresh))
+        _ = row("About TokenBar",#selector(aboutApp))
+        _ = row("Check for Updates…",#selector(updateApp))
+        row("Settings…",#selector(showSettings)).keyEquivalent = ","
+        row("Quit TokenBar",#selector(quit)).keyEquivalent = "q"
+    }
+    @objc func selectMode(_ item:NSMenuItem) {
+        setMode(item.tag)
+    }
+    func setMode(_ index:Int) {
+        mode = index
+        pickLimit()
+        UserDefaults.standard.set(mode,forKey:"display")
+        render()
+    }
+    @objc func quit() { NSApplication.shared.terminate(nil) }
+}
+@main struct TokenBar { static func main() {
+if CommandLine.arguments.contains("--test-smart") {
+    precondition(countdown(59)=="59s" && countdown(60)=="1m" && countdown(3600)=="1h 0m" && countdown(0)=="—")
+    let instant = Date().timeIntervalSince1970
+    let mock = Sample(time:.now,limits:Limits(limit_id:"codex",primary:Window(used_percent:30,resets_at:instant+5000,window_minutes:300),secondary:Window(used_percent:80,resets_at:instant+25000,window_minutes:10080)))
+    precondition(smartChoice(mock,[],now:instant)==1)
+    let mockHistory = (0...2).map { i in Point(time:instant-Double(2-i)*600,reset:instant+5000,left:100-15*i,minutes:300) }
+    precondition(smartChoice(mock,mockHistory,now:instant)==0)
+    precondition(Pace(mockHistory,now:instant).speed == "Learning")
+    let rows = tokenRows()
+    print("tokens",rows.count,Set(rows.map{$0.model}).count)
+
+    let now = Date().timeIntervalSince1970
+    func test(_ left:Int) -> [Point] {
+        [0,1,2].map { i in Point(time:now-1200+Double(i)*600,reset:now+3600,left:left+10-i*5,minutes:300) }
+    }
+    precondition(crossing(previous:22,current:9,levels:[20,10,5]) == 10)
+    precondition(crossing(previous:10,current:10,levels:[20,10,5]) == nil)
+    precondition(forecast(test(10),now:now).hasPrefix("May"))
+    precondition(forecast(test(80),now:now).hasPrefix("On track"))
+    precondition(forecast(test(80),now:now+1000).contains("fresh"))
+    precondition(isQuiet(23,22,8) && isQuiet(0,22,8) && !isQuiet(8,22,8) && isQuiet(10,9,17))
+    precondition(prediction(test(10),now:now).exhaustion == now+1200)
+    var spikes:[Point] = []
+    for h in (0...6).reversed() {
+        let t = now - Double(h*3600)
+        spikes.append(Point(time:t-2400,reset:t+3600,left:90,minutes:300))
+        spikes.append(Point(time:t,reset:t+3600,left:h == 0 ? 11 : 85,minutes:300))
+    }
+    precondition(spike(spikes) == 79 && spike(Array(spikes.suffix(4))) == nil)
+    let prefs = Preferences()
+    prefs.levels = "15, 5, 15"
+    precondition(prefs.parsed == [15,5])
+    prefs.levels = "100, 0"
+    precondition(prefs.parsed == nil)
+    let data = history()
+    print(data.count,"readings")
+    for n in [300,10080] { print(n,forecast(data.filter{$0.minutes == n},now:now)) }
+    exit(0)
+}
+if CommandLine.arguments.contains("--check") {
+    guard let reading = latest() else { exit(1) }
+    print(reading.time,reading.limits.primary.barText,reading.limits.secondary?.barText ?? "—")
+    exit(0)
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let monitor = Monitor()
+app.delegate = monitor
+monitor.start()
+if !defaults.bool(forKey:"setupComplete") {
+    if monitor.login.status == .enabled || defaults.object(forKey:"display") != nil || defaults.object(forKey:"alerts") != nil {
+        defaults.set(true,forKey:"setupComplete")
+    } else { monitor.setup(true) }
+}
+monitor.distribution.start(defaults.bool(forKey:"setupComplete") && !monitor.settings.isVisible)
+app.run()
+}}
