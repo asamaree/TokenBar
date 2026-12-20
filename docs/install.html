@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install TokenBar 1.5 for Mac</title>
+<meta name="description" content="Verify your download, install the Mac app and get your first Codex reading. Includes build instructions for the 1.5 source code.">
+<meta property="og:title" content="Install TokenBar 1.5 for Mac">
+<meta property="og:description" content="Verify your download, install the Mac app and get your first Codex reading. Includes build instructions for the 1.5 source code.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://asamaree.github.io/TokenBar/share.png">
+<meta property="og:image:alt" content="TokenBar showing Codex limits and countdowns in a Mac menu bar">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="wrap" aria-label="Main">
+<a class="brand" href="index.html"><img src="icon.png" alt="" width="44" height="44">TokenBar</a>
+<a href="install.html">Install</a>
+<a href="privacy.html">Privacy</a>
+<a class="git" href="https://github.com/asamaree/TokenBar">GitHub <span aria-hidden="true">↗</span></a>
+</nav></header>
+<main id="main">
+<article class="guide wrap">
+<p class="kicker">Version 1.5 · Build 14</p>
+<h1>Install TokenBar</h1>
+<p class="lead">You’ll need an Apple Silicon Mac with macOS 26 or later and a recent local Codex session that reports usage limits.</p>
+<aside>Apple hasn’t notarized this beta. macOS may block the first launch. <a href="#first-open">Read about the warning</a> before you install, or <a href="#source">build from source</a>.</aside>
+<div class="actions"><a class="cta" href="https://github.com/asamaree/TokenBar/releases/download/v1.5/TokenBar-1.5.dmg"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a><a href="https://github.com/asamaree/TokenBar/releases/tag/v1.5">Release notes ↗</a></div>
+<section id="verify">
+<h2>1. Check your download</h2>
+<p>Choose <strong>TokenBar-1.5.dmg</strong> below. This page compares the file’s SHA-256 checksum with the one in the release notes. The file stays on your Mac.</p>
+<div id="checker" hidden>
+<label for="dmg">Select the downloaded disk image</label>
+<input id="dmg" type="file" accept=".dmg">
+<output for="dmg" role="status" aria-live="polite"></output>
+</div>
+<p class="small">Expected SHA-256 for the DMG</p>
+<code class="digest" id="digest">5998ed68f032aaceeb77c06562d06c6f8ae705a26722b2d357dd7d3ef26f17fd</code>
+<p class="small">A match confirms the file matches this release. It doesn’t establish safety or verify who published it. If the hash differs, stop and check the download source.</p>
+<details><summary>Use Terminal instead</summary>
+<p>With the original filename in Downloads, run this command and compare all 64 characters with the hash above.</p>
+<pre><code>shasum -a 256 "$HOME/Downloads/TokenBar-1.5.dmg"</code></pre>
+<p><a href="checksums/SHA256SUMS-1.5.txt" download>Download the checksum list</a> for the installer and the version 1.5 Sparkle feed.</p></details>
+</section>
+<section>
+<h2>2. Copy the app to Applications</h2>
+<p>Quit any running copy of TokenBar. Open the disk image, drag TokenBar into Applications and eject the disk image. Launch TokenBar from Applications.</p>
+<figure class="drag"><img src="install-background.png" alt="Drag TokenBar into the Applications folder." width="1160" height="680">
+<span class="from"><img src="icon.png" alt="">TokenBar</span>
+<span class="to"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="folder" x2="0" y2="1"><stop stop-color="#7edaff"/><stop offset="1" stop-color="#1580dd"/></linearGradient></defs><path fill="#218cd2" d="M5 84V23q0-7 7-7h25l9 9h42q7 0 7 7v52z"/><rect x="5" y="31" width="90" height="56" rx="7" fill="url(#folder)"/><path d="M41 73l20-31M49 42l18 31M32 65h18m12 0h8" stroke="#1468b6" fill="none" stroke-width="5" stroke-linecap="round"/></svg>Applications</span>
+</figure>
+</section>
+<section id="first-open">
+<h2>3. Review the first launch warning</h2>
+<p>TokenBar 1.5 is ad hoc signed. It has no Apple Developer ID or notarization ticket. If macOS says it can’t verify the developer or check the app for malicious software, the safest choice is to stop if you’re unsure.</p>
+<p>Only if you trust this release and have verified your download, follow <a href="https://support.apple.com/en-us/102445">Apple’s instructions</a>. After trying to open the app, go to <strong>System Settings → Privacy &amp; Security</strong>. If macOS offers <strong>Open Anyway</strong> for TokenBar, review the confirmation before proceeding.</p>
+<p><strong>Stop if macOS reports damage or malware.</strong> Never disable Gatekeeper. If a managed Mac blocks the app, ask your administrator.</p>
+</section>
+<section>
+<h2>4. Get your first reading</h2>
+<p>Follow the welcome tour to set your display and optional alerts. Look for the gauge in the menu bar. Click it to see the balance and reset time.</p>
+<div class="stepshots"><a href="welcome.png"><img src="welcome.png" loading="lazy" alt="Welcome tour showing that local Codex usage was detected." width="1480" height="1250"></a><a href="panel.png"><img src="panel.png" loading="lazy" width="616" height="1026" alt="TokenBar gauge panel showing sample usage and last reading."></a></div>
+<p class="small">Screenshots use sample data. Your plan may show only a weekly limit.</p>
+<p>Missing readings? Send a prompt in Codex on this Mac, then choose <strong>TokenBar Settings → Diagnostics → Check Now</strong>. A web-only ChatGPT session doesn’t create the local files TokenBar reads.</p>
+</section>
+<section id="source">
+<h2>Build from source</h2>
+<p>Review the <a href="https://github.com/asamaree/TokenBar/tree/v1.5">source for version 1.5</a>. Use Xcode Command Line Tools with the macOS 26 SDK or newer. Run <code>xcode-select --install</code> if needed, then run these commands in a folder without an existing TokenBar checkout.</p>
+<pre><code>git clone --depth 1 --branch v1.5 https://github.com/asamaree/TokenBar.git
+cd TokenBar
+bash build.sh
+bash Tests/run.sh
+open .build/TokenBar.app</code></pre>
+<p>The build downloads Sparkle 2.11.0 from GitHub and verifies its pinned SHA-256. Tests use sample data. Quit any other TokenBar copy before opening this one. If you prefer to keep building locally, turn off automatic checks in Settings → About.</p>
+</section>
+<section id="updates">
+<h2>Updates and removal</h2>
+<p>Using 1.4 or newer? Right-click the gauge and select <strong>Check for Updates…</strong>. Sparkle checks GitHub daily by default and verifies signed updates. You can enable installation on quit in Settings → About.</p>
+<p>To remove the app and its preferences and cache, choose <strong>Settings → About → Uninstall TokenBar</strong>. Codex sessions, exported files and downloaded installers stay on your Mac. <a href="privacy.html">Read the privacy details</a>.</p>
+</section>
+</article>
+<script src="verify.js"></script>
+</main>
+<footer class="wrap"><div><strong>TokenBar</strong> · Independent software, unaffiliated with OpenAI.</div>
+<div><a href="privacy.html">Privacy</a><a href="https://github.com/asamaree/TokenBar/tree/v1.5">Source</a><a href="https://github.com/asamaree/TokenBar/issues">Feedback</a></div></footer>
+</body></html>

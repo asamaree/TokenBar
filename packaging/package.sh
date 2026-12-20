@@ -35,4 +35,9 @@ cat > .build/appcast.xml <<XML
 </item></channel></rss>
 XML
 "$tools/sign_update" --account "$account" .build/appcast.xml
-shasum -a 256 "$image"
+# Hash the final bytes after Sparkle embeds the signature in the feed.
+(
+    cd .build
+    shasum -a 256 "TokenBar-$version.dmg" appcast.xml | tee "SHA256SUMS-$version.txt"
+    shasum -a 256 -c "SHA256SUMS-$version.txt"
+)

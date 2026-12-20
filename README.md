@@ -1,10 +1,18 @@
-# TokenBar
+# <img src="docs/icon.png" width="38" alt=""> TokenBar
 
-See how much Codex allowance you have left and when it resets, right in the macOS menu bar. TokenBar reads local Codex sessions on Apple Silicon Macs running macOS 26 or later.
+See your remaining Codex allowance and reset countdown in the Mac menu bar. Get a warning when you might run out before the next reset.
 
-[Download the latest release](https://github.com/asamaree/TokenBar/releases/latest) · [Report a bug or suggest a feature](https://github.com/asamaree/TokenBar/issues) · [Build from source](#build-from-source)
+**Free public beta** · Apple Silicon · macOS 26 or later · Local Codex sessions
 
-**[TokenBar 1.5](https://github.com/asamaree/TokenBar/releases/tag/v1.5)** adds usage forecasts, separate account histories and searchable Settings that save changes automatically. The screenshots below use sample data.
+[Download 1.5 for Mac](https://github.com/asamaree/TokenBar/releases/download/v1.5/TokenBar-1.5.dmg) · [Install and verify](#install-and-update) · [Build from source](#build-from-source) · [Privacy](#local-data-and-troubleshooting) · [Feedback](https://github.com/asamaree/TokenBar/issues)
+
+> **Before you open the app**
+>
+> This beta is ad hoc signed. Apple hasn’t notarized it, so macOS may block the first launch. Verify the download and review [Apple’s guidance](https://support.apple.com/en-us/102445). Stop if you don’t trust the file or macOS reports damage or malware.
+
+[Visit the website](https://asamaree.github.io/TokenBar/) · [Illustrated setup guide](https://asamaree.github.io/TokenBar/install.html) · [Privacy details](https://asamaree.github.io/TokenBar/privacy.html) · [Release notes](https://github.com/asamaree/TokenBar/releases/tag/v1.5)
+
+TokenBar uses the limits reported in local Codex session files. A ChatGPT web session alone won’t provide readings. All screenshots below use sample data.
 
 ## At a glance
 
@@ -45,9 +53,29 @@ With the usage panel focused, press **⌘R** to refresh, **⌘1** for Analytics,
 
 ## Install and update
 
-1. Download the DMG from [Releases](https://github.com/asamaree/TokenBar/releases/latest). Quit older copies before replacing them.
-2. Drag TokenBar into Applications and open it. Public test builds are ad hoc signed and lack Apple notarization. Gatekeeper may block them.
-3. Send a Codex prompt if no reading appears. Click the gauge to see the latest local limits.
+1. Download **TokenBar-1.5.dmg** from [GitHub Releases](https://github.com/asamaree/TokenBar/releases/tag/v1.5). Verify it using the [local file checker](https://asamaree.github.io/TokenBar/install.html#verify) or the Terminal instructions below.
+2. Quit older copies. Open the DMG, drag TokenBar into Applications, eject the disk image and launch TokenBar from Applications.
+3. If macOS cannot verify the developer, read [Apple’s first-launch instructions](https://support.apple.com/en-us/102445). Only proceed if you trust the release. Never disable Gatekeeper.
+4. Follow the welcome tour and click the gauge in the menu bar. Send a prompt in Codex on this Mac if you need a first reading.
+
+<details>
+<summary>Verify TokenBar 1.5 in Terminal</summary>
+
+With the file in Downloads, run
+
+```sh
+shasum -a 256 "$HOME/Downloads/TokenBar-1.5.dmg"
+```
+
+Compare all 64 characters with the [published checksums](docs/checksums/SHA256SUMS-1.5.txt). The 1.5 DMG should match
+
+```text
+5998ed68f032aaceeb77c06562d06c6f8ae705a26722b2d357dd7d3ef26f17fd
+```
+
+If it differs, stop. A matching checksum confirms the file matches the release. It cannot establish the safety or identity of the publisher.
+
+</details>
 
 From version 1.4 onward, right-click the gauge and select **Check for Updates…**. Sparkle verifies signed update archives. Automatic checks run daily by default. Change checks and optional installation in **Settings → About**. Earlier versions require a manual upgrade.
 
@@ -57,15 +85,17 @@ From version 1.4 onward, right-click the gauge and select **Check for Updates…
 - **History** — A local SQLite cache stores numerical usage records, model names, file positions and hashed identifiers. Analytics uses up to 61 days for comparisons and 30 days of limit readings. The cache excludes prompt text, login tokens and raw account identifiers.
 - **Accounts** — TokenBar groups histories by session creator metadata when available. It keeps unidentified sessions and changes of plan or limits inside a resumed session separate. Switching accounts inside one session without changing its metadata or limits can go undetected.
 - **Missing data** — In **Settings → Diagnostics**, check the last reading, skipped records and file monitoring status. Try **Check Now** or **Rebuild Cache**. Rebuilding leaves the original Codex logs intact.
-- **Feedback** — Draft a report in **Settings → Feedback**. **Review on GitHub** opens the title, details and app version in your browser. You decide whether to submit the public issue. Keep private information out of the draft. No session logs are attached.
+- **Feedback** — Draft a report in **Settings → Feedback**. **Review on GitHub** sends the title, details and app version to GitHub in a browser URL before you submit. Issues are public once posted. Keep private information out of the draft. No session logs are attached.
 - **Network** — Update checks send normal network metadata to GitHub. Usage calculations stay on your Mac.
 - **Uninstall** — **Settings → About → Uninstall TokenBar** moves the app to Trash and clears preferences, login registration, notifications, Spotlight entries and the app cache. Codex sessions, CSV exports and downloaded installers remain.
 
 ## Build from source
 
-Use Apple command-line tools with the macOS 26 SDK or newer. From the repository root, run
+Install Apple’s Command Line Tools with the macOS 26 SDK or newer. Review the [v1.5 source](https://github.com/asamaree/TokenBar/tree/v1.5), quit other copies and build the tagged release in a new directory.
 
 ```sh
+git clone --depth 1 --branch v1.5 https://github.com/asamaree/TokenBar.git
+cd TokenBar
 bash build.sh
 bash Tests/run.sh
 open .build/TokenBar.app
@@ -79,6 +109,10 @@ The build verifies a pinned Sparkle 2.11.0 archive and includes its license. Tes
 .build/Checks.app/Contents/MacOS/TokenBar --screenshots
 ```
 
-Forks must replace the bundle identifiers, project links, update feed and public signing key before distribution. See the [release instructions](packaging/README.md).
+The app checks for official GitHub releases by default. To keep building locally, turn off automatic checks in Settings → About. Maintainers can review the [release instructions](packaging/README.md).
+
+## Usage and source
+
+TokenBar is free to use. Its source is public for inspection and local builds. The author reserves reuse and redistribution rights. See the [usage and source notice](RIGHTS.md). Sparkle retains its own license.
 
 TokenBar is independent software and is not affiliated with OpenAI.

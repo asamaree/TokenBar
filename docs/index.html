@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TokenBar — Codex usage in your Mac menu bar</title>
+<meta name="description" content="Track your remaining Codex allowance, reset countdowns and usage trends in the menu bar on Apple Silicon Macs running macOS 26 or later.">
+<meta property="og:title" content="TokenBar — Codex usage in your Mac menu bar">
+<meta property="og:description" content="Track your remaining Codex allowance, reset countdowns and usage trends in the menu bar on Apple Silicon Macs running macOS 26 or later.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://asamaree.github.io/TokenBar/share.png">
+<meta property="og:image:alt" content="TokenBar showing Codex limits and countdowns in a Mac menu bar">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="wrap" aria-label="Main">
+<a class="brand" href="index.html"><img src="icon.png" alt="" width="44" height="44">TokenBar</a>
+<a href="install.html">Install</a>
+<a href="privacy.html">Privacy</a>
+<a class="git" href="https://github.com/asamaree/TokenBar">GitHub <span aria-hidden="true">↗</span></a>
+</nav></header>
+<main id="main">
+<section class="hero wrap">
+<div class="intro">
+<p class="flag"><a href="https://github.com/asamaree/TokenBar/releases/tag/v1.5">Version 1.5</a></p>
+<h1>Your Codex usage,<br><em>at a glance.</em></h1>
+<p class="lead">See how much you have left, when your limits reset, and whether your pace will last. Right in your Mac’s menu bar.</p>
+<div class="actions"><a class="cta" href="https://github.com/asamaree/TokenBar/releases/download/v1.5/TokenBar-1.5.dmg"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Download for Mac</a><a href="install.html">Install guide <span aria-hidden="true">→</span></a></div>
+<p class="requirements">Apple Silicon · macOS 26+ · Local Codex sessions</p>
+</div>
+<figure class="desktop">
+<div class="bar" aria-hidden="true"><span class="meter"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path opacity=".3" d="M5 19a10 10 0 1 1 14 0"/><path d="M5 19A10 10 0 1 1 21.3 8.3"/><path fill="currentColor" stroke="none" d="M12 8l4 4-4 4-4-4z"/></svg>70% · 2h 55m</span>
+<svg width="21" height="18" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M2 5Q12-2 22 5M5 9Q12 4 19 9M9 13Q12 11 15 13M12 17v.1"/></svg>
+<span class="battery"></span><span>9:46 AM</span></div>
+<img class="popover" src="panel.png" width="616" height="1026" alt="Sample TokenBar panel with 70% left over five hours, 58% left this week and a 24-hour chart.">
+</figure>
+</section>
+<section class="tour" aria-label="Feature tour"><div class="wrap split">
+<div class="copy">
+<p class="kicker">Inside TokenBar</p><h2>Make the next session count.</h2>
+<p>Choose a view to explore with sample data.</p>
+<div class="views">
+<a href="analytics.png" data-shot="analytics" aria-current="true"><strong>Usage Analytics</strong><span>Compare days, check your daily budget, and see which hours use the most tokens.</span></a>
+<a href="settings.png" data-shot="settings"><strong>Appearance</strong><span>Try a compact countdown, preview your icon, and follow your Mac’s light or dark theme.</span></a>
+<a href="warnings.png" data-shot="warnings"><strong>Notifications</strong><span>Choose your warning levels and set quiet hours. Get a heads-up if usage speeds up.</span></a>
+</div>
+</div>
+<a id="screen" href="analytics.png" aria-label="Open full-size Usage Analytics screenshot"><img src="analytics.png" loading="lazy" width="1560" height="1316" alt="Usage Analytics with a daily budget, token chart and activity by hour."></a>
+</div></section>
+<section class="wrap faq" aria-labelledby="faq-title">
+<h2 id="faq-title">Common questions</h2>
+<div>
+<details open>
+  <summary>Will TokenBar work if I only use ChatGPT in a browser?</summary>
+  <p>No. TokenBar needs a Codex session on this Mac that reports usage limits. If you already use Codex locally, <a href="install.html">install TokenBar</a> and send a prompt in Codex to get your first reading.</p>
+</details>
+<details>
+  <summary>Do I need to sign in or share an API key?</summary>
+  <p>No. TokenBar reads local Codex session files and calculates usage on your Mac. It doesn’t upload your chats or usage history. <a href="privacy.html">See what’s stored and when TokenBar contacts GitHub.</a></p>
+</details>
+<details>
+  <summary>What does “70% · 2h 55m” mean?</summary>
+  <p>You have 70% of the displayed allowance left, and it resets in 2 hours and 55 minutes. The countdown tells you when the limit resets. Your allowance could run out sooner if you use it quickly.</p>
+</details>
+<details>
+  <summary>Why is my reading missing or out of date?</summary>
+  <p>Refresh rereads the files on your Mac. If Codex hasn’t written a new reading, the number won’t change. Send a prompt in Codex, then open <strong>TokenBar Settings → Diagnostics → Check Now</strong> and check the <strong>Last reading</strong> time.</p>
+</details>
+<details>
+  <summary>Why do I see a weekly limit but no 5-hour limit?</summary>
+  <p>TokenBar shows the limits Codex reports for your current session. If the only limit is weekly, the chart follows it automatically. When Codex reports both limits, you can switch between them above the chart.</p>
+</details>
+<details>
+  <summary>How can I tell if my allowance will last until reset?</summary>
+  <p>Check <strong>Safe pace</strong> under the usage bar. With 40% left and eight hours to go, you can use about five percentage points per hour. TokenBar uses your recent activity to estimate when you might run out. The estimate changes as your pace changes.</p>
+</details>
+<details>
+  <summary>Can TokenBar warn me before I run out?</summary>
+  <p>Yes. Open <strong>Settings → Notifications</strong>, allow notifications and choose your warning percentages. Turn on <strong>Warn if usage may reach zero before reset</strong> for an earlier alert based on your pace. Use <strong>Send Test</strong> to check delivery.</p>
+</details>
+<details>
+  <summary>How do I update TokenBar?</summary>
+  <p>TokenBar checks for updates daily by default. To check now, right-click the menu bar gauge and choose <strong>Check for Updates…</strong>. To install updates automatically when you quit, turn on that option in <strong>Settings → About</strong>.</p>
+</details>
+</div></section>
+<script src="tour.js"></script>
+</main>
+<footer class="wrap"><div><strong>TokenBar</strong> · Independent software, unaffiliated with OpenAI.</div>
+<div><a href="privacy.html">Privacy</a><a href="https://github.com/asamaree/TokenBar/tree/v1.5">Source</a><a href="https://github.com/asamaree/TokenBar/issues">Feedback</a></div></footer>
+</body></html>

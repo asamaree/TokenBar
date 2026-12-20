@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TokenBar privacy</title>
+<meta name="description" content="Learn which Codex usage data TokenBar 1.5 reads and stores on your Mac, when it contacts GitHub and how to remove the app.">
+<meta property="og:title" content="TokenBar privacy">
+<meta property="og:description" content="Learn which Codex usage data TokenBar 1.5 reads and stores on your Mac, when it contacts GitHub and how to remove the app.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://asamaree.github.io/TokenBar/share.png">
+<meta property="og:image:alt" content="TokenBar showing Codex limits and countdowns in a Mac menu bar">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav class="wrap" aria-label="Main">
+<a class="brand" href="index.html"><img src="icon.png" alt="" width="44" height="44">TokenBar</a>
+<a href="install.html">Install</a>
+<a href="privacy.html">Privacy</a>
+<a class="git" href="https://github.com/asamaree/TokenBar">GitHub <span aria-hidden="true">↗</span></a>
+</nav></header>
+<main id="main">
+<article class="guide wrap">
+<p class="kicker">TokenBar 1.5</p>
+<h1>Privacy</h1>
+<p class="lead">Your Codex usage is calculated on your Mac. TokenBar has no analytics service or account of its own.</p>
+<section><h2>Reading local Codex sessions</h2>
+<p>TokenBar reads recent JSONL session files in <code>~/.codex/sessions</code> or under <code>CODEX_HOME</code> when set for the app. Those files can contain conversations. TokenBar scans lines for usage limits, timestamps, model names, token counts and session metadata. It doesn’t write to your sessions, request API keys, or upload chats or usage history.</p>
+<p>To separate histories, TokenBar hashes account and user identifiers when present. Sessions without suitable identifiers use separate histories. Hashes help group records and should still be treated as private.</p></section>
+<section><h2>What stays on the Mac</h2>
+<p>Preferences live in macOS user defaults. TokenBar caches numerical records, model and plan information, hashed identifiers and file positions in a local SQLite database. It excludes conversation text, raw account identifiers and login tokens from this cache.</p>
+<code class="digest">~/Library/Caches/local.ali.TokenBar/history-v1.sqlite</code>
+<p>Analytics uses up to 61 days of records for comparisons and 30 days of limit readings. These are display ranges, not a guaranteed deletion schedule. <strong>Settings → Diagnostics → Rebuild Cache</strong> recreates the cache from the original session files.</p>
+<p>Optional macOS notifications can display usage on your lock screen. Spotlight shortcuts open the usage panel, Analytics or Settings. A CSV export includes timestamps, model names and token counts. You choose where to save it, including any cloud-synced folders.</p></section>
+<section><h2>When GitHub receives information</h2>
+<p><strong>Updates.</strong> Sparkle checks GitHub for new versions daily by default. Checks and downloads send normal network information such as your IP address and request headers. Change the automatic check and installation options in <strong>Settings → About</strong>.</p>
+<p><strong>Feedback.</strong> Selecting <strong>Review on GitHub</strong> opens a URL containing your draft title, details and app version. GitHub receives these fields when the page loads, even if you never submit. The URL may remain in your browser history. No session logs are attached. Submitted issues are public. Keep personal details, prompts, keys and logs out of the draft.</p>
+<p><strong>Website.</strong> These pages use no third-party analytics, external fonts or tracking scripts. The checksum verifier reads the selected file locally. When served by <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages">GitHub Pages</a>, GitHub logs visitor IP addresses for security. See the <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub privacy statement</a>.</p></section>
+<section><h2>Removing your data</h2>
+<p><strong>Settings → About → Uninstall TokenBar</strong> moves TokenBar to the Trash and clears preferences, its cache, login registration, notifications and Spotlight entries. Codex sessions, exported CSVs, downloaded installers and any GitHub submissions remain. You manage those separately.</p>
+<p>For general questions, <a href="https://github.com/asamaree/TokenBar/issues">open a public issue</a> without including sensitive information.</p></section>
+</article>
+</main>
+<footer class="wrap"><div><strong>TokenBar</strong> · Independent software, unaffiliated with OpenAI.</div>
+<div><a href="privacy.html">Privacy</a><a href="https://github.com/asamaree/TokenBar/tree/v1.5">Source</a><a href="https://github.com/asamaree/TokenBar/issues">Feedback</a></div></footer>
+</body></html>
