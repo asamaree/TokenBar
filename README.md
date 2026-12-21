@@ -10,7 +10,7 @@ See your remaining Codex allowance and reset countdown in the Mac menu bar. Get 
 >
 > This beta is ad hoc signed. Apple hasn’t notarized it, so macOS may block the first launch. Verify the download and review [Apple’s guidance](https://support.apple.com/en-us/102445). Stop if you don’t trust the file or macOS reports damage or malware.
 
-[Visit the website](https://asamaree.github.io/TokenBar/) · [Illustrated setup guide](https://asamaree.github.io/TokenBar/install.html) · [Privacy details](https://asamaree.github.io/TokenBar/privacy.html) · [Release notes](https://github.com/asamaree/TokenBar/releases/tag/v1.5)
+[Visit the website](https://tokenbarapp.github.io/) · [Illustrated setup guide](https://tokenbarapp.github.io/install.html) · [Privacy details](https://tokenbarapp.github.io/privacy.html) · [Release notes](https://github.com/asamaree/TokenBar/releases/tag/v1.5)
 
 TokenBar uses the limits reported in local Codex session files. A ChatGPT web session alone won’t provide readings. All screenshots below use sample data.
 
@@ -53,7 +53,7 @@ With the usage panel focused, press **⌘R** to refresh, **⌘1** for Analytics,
 
 ## Install and update
 
-1. Download **TokenBar-1.5.dmg** from [GitHub Releases](https://github.com/asamaree/TokenBar/releases/tag/v1.5). Verify it using the [local file checker](https://asamaree.github.io/TokenBar/install.html#verify) or the Terminal instructions below.
+1. Download **TokenBar-1.5.dmg** from [GitHub Releases](https://github.com/asamaree/TokenBar/releases/tag/v1.5). Verify it using the [local file checker](https://tokenbarapp.github.io/install.html#verify) or the Terminal instructions below.
 2. Quit older copies. Open the DMG, drag TokenBar into Applications, eject the disk image and launch TokenBar from Applications.
 3. If macOS cannot verify the developer, read [Apple’s first-launch instructions](https://support.apple.com/en-us/102445). Only proceed if you trust the release. Never disable Gatekeeper.
 4. Follow the welcome tour and click the gauge in the menu bar. Send a prompt in Codex on this Mac if you need a first reading.

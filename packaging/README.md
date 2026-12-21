@@ -24,4 +24,13 @@ With IDENTITY set, packaging submits the signed DMG for notarization and validat
 
 The site in `docs/` is static. Preview `docs/index.html` locally. Test the download link and verify a release DMG on the installation page. Use only sample data in screenshots. Keep the warning about first launch visible for ad hoc builds.
 
-To publish when approved, use [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) with **Deploy from a branch**, `main` and `/docs`. Keep `.nojekyll` in the folder. Confirm HTTPS, the share image URL, privacy page and installation guide under `https://asamaree.github.io/TokenBar/`. No custom domain or third-party analytics service is needed.
+The primary site is [tokenbarapp.github.io](https://tokenbarapp.github.io/). Its [Pages repository](https://github.com/TokenBarApp/tokenbarapp.github.io) serves the root of `main`. Keep `docs/` in this app repository as the source for both sites. The [original site](https://asamaree.github.io/TokenBar/) still serves `main /docs` for existing links. Keep `.nojekyll` and use relative paths for website assets.
+
+After committing the reviewed changes to `main`, publish the same revision to both repositories from the project root.
+
+```sh
+git push origin main
+git subtree push --prefix=docs https://github.com/TokenBarApp/tokenbarapp.github.io.git main
+```
+
+Check the homepage, installation guide, privacy page and share image on both HTTPS hosts. Keep app releases, the Sparkle feed and issue links at `asamaree/TokenBar`.
